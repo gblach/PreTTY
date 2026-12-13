@@ -1,0 +1,522 @@
+use alacritty_terminal::grid::{Dimensions, Indexed};
+use alacritty_terminal::index::{Column, Direction, Line, Point as GridPoint};
+use alacritty_terminal::term::Term;
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
+use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
+use gpui_kit::*;
+
+use super::Listener;
+use super::palette::{SELECTION, bright, dim, resolve, rgb_from_u32, stripe_color, to_hsla};
+use crate::settings::Settings;
+
+const LINE_HEIGHT: f32 = 1.3;
+const SCROLLBAR_WIDTH: Pixels = px(4.);
+const SCROLLBAR_MIN_HEIGHT: Pixels = px(16.);
+// The last character may not be punctuation, so a link at the end of a sentence like
+// "see https://example.com." does not take the full stop with it.
+pub(super) const LINK_PATTERN: &str =
+    r#"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|mailto:)[^\s<>"'`{}|\\^]*[^\s<>"'`{}|\\^.,;:!?)\]]"#;
+
+struct BackgroundRect {
+    line: usize,
+    col: usize,
+    cols: usize,
+    color: Hsla,
+}
+
+/// A run of cells on one line, shaped and painted as a single text line.
+struct TextChunk {
+    line: usize,
+    col: usize,
+    text: String,
+    runs: Vec<TextRun>,
+}
+
+pub(super) struct Frame {
+    rects: Vec<BackgroundRect>,
+    chunks: Vec<TextChunk>,
+    /// Painted on odd screen rows; fixed to the screen, not to the text, so it never moves.
+    stripes: Option<Hsla>,
+    cursor: Option<(usize, usize, CursorShape, Hsla)>,
+}
+
+fn push_rect(rects: &mut Vec<BackgroundRect>, line: usize, col: usize, cols: usize, color: Hsla) {
+    if let Some(last) = rects.last_mut()
+        && last.line == line
+        && last.col + last.cols == col
+        && last.color == color
+    {
+        last.cols += cols;
+        return;
+    }
+    rects.push(BackgroundRect {
+        line,
+        col,
+        cols,
+        color,
+    });
+}
+
+fn push_char(chunk: &mut TextChunk, c: char, zerowidth: &[char], run: TextRun) {
+    chunk.text.push(c);
+    chunk.text.extend(zerowidth);
+    if let Some(last) = chunk.runs.last_mut()
+        && last.font == run.font
+        && last.color == run.color
+        && last.underline == run.underline
+        && last.strikethrough == run.strikethrough
+    {
+        last.len += run.len;
+        return;
+    }
+    chunk.runs.push(run);
+}
+
+fn cell_font(base: &Font, flags: Flags) -> Font {
+    let mut font = base.clone();
+    if flags.contains(Flags::BOLD) {
+        font.weight = FontWeight::BOLD;
+    }
+    if flags.contains(Flags::ITALIC) {
+        font.style = FontStyle::Italic;
+    }
+    font
+}
+
+pub(super) fn visible_links<T>(term: &Term<T>, regex: &mut RegexSearch) -> Vec<Match> {
+    let offset = term.grid().display_offset() as i32;
+    let start = GridPoint::new(Line(-offset), Column(0));
+    let end = GridPoint::new(
+        Line(term.screen_lines() as i32 - 1 - offset),
+        term.last_column(),
+    );
+    RegexIter::new(start, end, Direction::Right, term, regex).collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_frame(
+    term: &Term<Listener>,
+    hovered_link: Option<&Match>,
+    hovered_hyperlink: Option<&Hyperlink>,
+    font: &Font,
+    bright_bold: bool,
+    focused: bool,
+    cursor_on: bool,
+    background_override: Option<Rgb>,
+    opacity: f32,
+    zebra: bool,
+) -> Frame {
+    let content = term.renderable_content();
+    let colors = content.colors;
+    let offset = content.display_offset;
+    let resolve_cell = |color: Color| match (color, background_override) {
+        (Color::Named(NamedColor::Background), Some(background)) => background,
+        _ => resolve(color, colors),
+    };
+    let background = resolve_cell(Color::Named(NamedColor::Background));
+    let cursor_color = to_hsla(resolve(Color::Named(NamedColor::Cursor), colors));
+    let cursor = content.cursor;
+    let block_cursor = focused && cursor_on && cursor.shape == CursorShape::Block;
+
+    let mut rects = Vec::new();
+    let mut chunks: Vec<TextChunk> = Vec::new();
+    let mut chunk_end = None;
+
+    for indexed in content.display_iter {
+        let Indexed { point, cell } = indexed;
+        let line = (point.line.0 + offset as i32) as usize;
+        let col = point.column.0;
+        let flags = cell.flags;
+        if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            continue;
+        }
+
+        let fg = if bright_bold && flags.contains(Flags::BOLD) {
+            bright(cell.fg)
+        } else {
+            cell.fg
+        };
+        let mut fg = resolve_cell(fg);
+        let mut bg = resolve_cell(cell.bg);
+        if flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if flags.contains(Flags::DIM) {
+            fg = dim(fg);
+        }
+        let (mut fg, mut bg) = (to_hsla(fg), to_hsla(bg));
+        let selected = content
+            .selection
+            .is_some_and(|s| s.contains_cell(&indexed, cursor.point, cursor.shape));
+        if selected {
+            bg = to_hsla(rgb_from_u32(SELECTION));
+        }
+        if block_cursor && point == cursor.point {
+            bg = cursor_color;
+            fg = to_hsla(background);
+        }
+
+        let cols = if flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        if bg != to_hsla(background) {
+            push_rect(&mut rects, line, col, cols, bg);
+        }
+
+        // Each chunk is shaped with a fixed per-glyph advance, so a chunk must
+        // restart after a wide character to keep later cells on the grid.
+        if chunk_end != Some((line, col)) {
+            chunks.push(TextChunk {
+                line,
+                col,
+                text: String::new(),
+                runs: Vec::new(),
+            });
+        }
+        chunk_end = Some((line, col + cols));
+        if cols == 2 {
+            chunk_end = None;
+        }
+
+        let (c, zerowidth) = if flags.contains(Flags::HIDDEN) {
+            (' ', &[][..])
+        } else {
+            (cell.c, cell.zerowidth().unwrap_or_default())
+        };
+        let decoration_color = Some(fg);
+        let underline_color = cell
+            .underline_color()
+            .map_or(fg, |color| to_hsla(resolve_cell(color)));
+        // Links are underlined only on hover, so e.g. `ls --hyperlink` output does not turn
+        // into a wall of underlines.
+        let link = hovered_link.is_some_and(|link| link.contains(&point))
+            || hovered_hyperlink.is_some_and(|hovered| cell.hyperlink().as_ref() == Some(hovered));
+        let run = TextRun {
+            len: c.len_utf8() + zerowidth.iter().map(|c| c.len_utf8()).sum::<usize>(),
+            font: cell_font(font, flags),
+            color: fg,
+            background_color: None,
+            underline: (link || flags.intersects(Flags::ALL_UNDERLINES)).then_some(
+                UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(underline_color),
+                    wavy: flags.contains(Flags::UNDERCURL),
+                },
+            ),
+            strikethrough: flags
+                .contains(Flags::STRIKEOUT)
+                .then_some(StrikethroughStyle {
+                    thickness: px(1.),
+                    color: decoration_color,
+                }),
+        };
+        let chunk = chunks.last_mut().expect("a chunk was pushed above");
+        push_char(chunk, c, zerowidth, run);
+    }
+
+    let cursor_line = cursor.point.line.0 + offset as i32;
+    let draw_cursor =
+        cursor_on && cursor.shape != CursorShape::Hidden && !block_cursor && cursor_line >= 0;
+    let cursor = draw_cursor.then_some((
+        cursor_line as usize,
+        cursor.point.column.0,
+        cursor.shape,
+        cursor_color,
+    ));
+
+    Frame {
+        rects,
+        chunks,
+        stripes: zebra.then(|| to_hsla(stripe_color(background)).alpha(opacity)),
+        cursor,
+    }
+}
+
+pub(super) fn paint_frame(
+    frame: Frame,
+    bounds: Bounds<Pixels>,
+    cell: Size<Pixels>,
+    font_size: Pixels,
+    focused: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let cell_origin = |line: usize, col: usize| {
+        point(
+            bounds.origin.x + cell.width * col as f32,
+            bounds.origin.y + cell.height * line as f32,
+        )
+    };
+
+    if let Some(color) = frame.stripes {
+        let rows = (bounds.size.height / cell.height).ceil() as usize;
+        for row in (0..rows).filter(|row| row % 2 == 1) {
+            let stripe_size = size(bounds.size.width, cell.height);
+            window.paint_quad(fill(Bounds::new(cell_origin(row, 0), stripe_size), color));
+        }
+    }
+    for rect in frame.rects {
+        let rect_size = size(cell.width * rect.cols as f32, cell.height);
+        window.paint_quad(fill(
+            Bounds::new(cell_origin(rect.line, rect.col), rect_size),
+            rect.color,
+        ));
+    }
+
+    for chunk in frame.chunks {
+        let line = window.text_system().shape_line(
+            chunk.text.into(),
+            font_size,
+            &chunk.runs,
+            Some(cell.width),
+        );
+        let origin = cell_origin(chunk.line, chunk.col);
+        let _ = line.paint(origin, cell.height, TextAlign::Left, None, window, cx);
+    }
+
+    if let Some((line, col, shape, color)) = frame.cursor {
+        let origin = cell_origin(line, col);
+        let quad = match shape {
+            CursorShape::Beam => fill(Bounds::new(origin, size(px(2.), cell.height)), color),
+            CursorShape::Underline => {
+                let origin = point(origin.x, origin.y + cell.height - px(2.));
+                fill(Bounds::new(origin, size(cell.width, px(2.))), color)
+            }
+            _ if focused && shape == CursorShape::Block => return,
+            _ => outline(Bounds::new(origin, cell), color, BorderStyle::Solid),
+        };
+        window.paint_quad(quad);
+    }
+}
+
+/// The thumb sits at the top of `track` when scrolled to the oldest line and at the bottom when
+/// showing the newest; nothing is drawn while the view is at the bottom.
+pub(super) fn scrollbar_thumb(
+    track: Bounds<Pixels>,
+    display_offset: usize,
+    history: usize,
+    screen_lines: usize,
+) -> Option<Bounds<Pixels>> {
+    if display_offset == 0 || history == 0 {
+        return None;
+    }
+    let visible = screen_lines as f32 / (history + screen_lines) as f32;
+    let height = (track.size.height * visible)
+        .max(SCROLLBAR_MIN_HEIGHT)
+        .min(track.size.height);
+    let top = (track.size.height - height) * ((history - display_offset) as f32 / history as f32);
+    Some(Bounds::new(
+        point(track.right() - SCROLLBAR_WIDTH, track.top() + top),
+        size(SCROLLBAR_WIDTH, height),
+    ))
+}
+
+pub fn cell_size(text_system: &TextSystem, settings: &Settings) -> Size<Pixels> {
+    let font_size = px(settings.font.size);
+    let font_id = text_system.resolve_font(&font(settings.font.family.clone()));
+    let cell_width = text_system
+        .advance(font_id, font_size, 'm')
+        .map(|advance| advance.width)
+        .unwrap_or(font_size * 0.6);
+    size(cell_width, (font_size * LINE_HEIGHT).round())
+}
+
+/// Shrinks `bounds` to whole cells and centers them, so the leftover space is
+/// split evenly around the grid instead of ending up below and right of it.
+pub(super) fn center_grid(bounds: Bounds<Pixels>, cell: Size<Pixels>) -> Bounds<Pixels> {
+    let columns = (bounds.size.width / cell.width).floor().max(2.);
+    let rows = (bounds.size.height / cell.height).floor().max(1.);
+    let extra = size(
+        (bounds.size.width - cell.width * columns).max(px(0.)),
+        (bounds.size.height - cell.height * rows).max(px(0.)),
+    );
+    Bounds::new(
+        point(
+            bounds.origin.x + extra.width / 2.,
+            bounds.origin.y + extra.height / 2.,
+        ),
+        size(
+            bounds.size.width - extra.width,
+            bounds.size.height - extra.height,
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::term::test::TermSize;
+    use alacritty_terminal::term::{Config, Term};
+    use alacritty_terminal::vte::ansi::Processor;
+
+    use super::{
+        Bounds, Column, GridPoint, LINK_PATTERN, Line, Listener, RegexSearch, Rgb, build_frame,
+        font, point, px, scrollbar_thumb, size, to_hsla, visible_links,
+    };
+
+    fn links(text: &str) -> Vec<String> {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 5), VoidListener);
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
+            .advance(&mut term, text.as_bytes());
+        let mut regex = RegexSearch::new(LINK_PATTERN).expect("link pattern is valid");
+        visible_links(&term, &mut regex)
+            .into_iter()
+            .map(|link| term.bounds_to_string(*link.start(), *link.end()))
+            .collect()
+    }
+
+    #[test]
+    fn detects_links() {
+        assert_eq!(
+            links("see https://example.com/a?b=1. or (http://x.org)\r\nftp://a file:///b/c"),
+            [
+                "https://example.com/a?b=1",
+                "http://x.org",
+                "ftp://a",
+                "file:///b/c"
+            ]
+        );
+        assert_eq!(
+            links("write to mailto:me@x.org, or git+ssh://host/repo.git"),
+            ["mailto:me@x.org", "git+ssh://host/repo.git"]
+        );
+        assert_eq!(
+            links("cd /home/user/dir ~/src ./a/b ../c\r\nls /etc localhost:80 12:30 mailto:"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn keeps_combining_characters() {
+        let mut term = Term::new(
+            Config::default(),
+            &TermSize::new(80, 5),
+            Listener(futures::channel::mpsc::unbounded().0),
+        );
+        let text = "e\u{301}x \u{2764}\u{fe0f} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}!";
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
+            .advance(&mut term, text.as_bytes());
+        let frame = build_frame(
+            &term,
+            None,
+            None,
+            &font("monospace"),
+            false,
+            false,
+            false,
+            None,
+            1.,
+            false,
+        );
+        let text: String = frame
+            .chunks
+            .iter()
+            .map(|chunk| chunk.text.as_str())
+            .collect();
+        assert!(text.starts_with(
+            "e\u{301}x \u{2764}\u{fe0f} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}!"
+        ));
+        for chunk in &frame.chunks {
+            let len: usize = chunk.runs.iter().map(|run| run.len).sum();
+            assert_eq!(len, chunk.text.len());
+        }
+    }
+
+    #[test]
+    fn underlines_only_the_hovered_link() {
+        let mut term = Term::new(
+            Config::default(),
+            &TermSize::new(80, 5),
+            Listener(futures::channel::mpsc::unbounded().0),
+        );
+        let text = concat!(
+            "a \x1b]8;;https://x.org\x1b\\one\x1b]8;;\x1b\\ ",
+            "\x1b]8;;file:///y\x1b\\two\x1b]8;;\x1b\\ https://z.org",
+        );
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
+            .advance(&mut term, text.as_bytes());
+        let hovered = term.grid()[GridPoint::new(Line(0), Column(3))].hyperlink();
+        assert_eq!(
+            hovered.as_ref().map(|link| link.uri()),
+            Some("https://x.org")
+        );
+        let mut regex = RegexSearch::new(LINK_PATTERN).expect("link pattern is valid");
+        let regex_link = visible_links(&term, &mut regex).pop();
+        let underlined = |hovered_link, hovered_hyperlink| {
+            let frame = build_frame(
+                &term,
+                hovered_link,
+                hovered_hyperlink,
+                &font("monospace"),
+                false,
+                false,
+                false,
+                None,
+                1.,
+                false,
+            );
+            let chunk = frame.chunks.first().expect("text on the first row");
+            let mut start = 0;
+            let mut underlined = String::new();
+            for run in &chunk.runs {
+                if run.underline.is_some() {
+                    underlined.push_str(&chunk.text[start..start + run.len]);
+                }
+                start += run.len;
+            }
+            underlined
+        };
+        assert_eq!(underlined(None, None), "");
+        assert_eq!(underlined(None, hovered.as_ref()), "one");
+        assert_eq!(underlined(regex_link.as_ref(), None), "https://z.org");
+    }
+
+    #[test]
+    fn underline_takes_its_own_color() {
+        let mut term = Term::new(
+            Config::default(),
+            &TermSize::new(80, 5),
+            Listener(futures::channel::mpsc::unbounded().0),
+        );
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
+            .advance(&mut term, b"\x1b[4;58;2;255;0;0mred\x1b[59mtext\x1b[0m");
+        let frame = build_frame(
+            &term,
+            None,
+            None,
+            &font("monospace"),
+            false,
+            false,
+            false,
+            None,
+            1.,
+            false,
+        );
+        let runs = &frame.chunks.first().expect("text on the first row").runs;
+        let colors: Vec<_> = runs
+            .iter()
+            .map(|run| (run.len, run.underline.and_then(|underline| underline.color)))
+            .collect();
+        let red = to_hsla(Rgb { r: 255, g: 0, b: 0 });
+        assert_eq!(colors[0], (3, Some(red)));
+        assert_eq!(colors[1], (4, Some(runs[1].color)));
+    }
+
+    #[test]
+    fn scrollbar_thumb_follows_display_offset() {
+        let track = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+        assert_eq!(scrollbar_thumb(track, 0, 75, 25), None);
+        let top = scrollbar_thumb(track, 75, 75, 25).expect("scrolled to the top");
+        assert_eq!(
+            top,
+            Bounds::new(point(px(96.), px(0.)), size(px(4.), px(25.)))
+        );
+        let middle = scrollbar_thumb(track, 25, 75, 25).expect("scrolled up");
+        assert_eq!(middle.origin.y, px(50.));
+        let tiny = scrollbar_thumb(track, 1, 100_000, 25).expect("scrolled up");
+        assert_eq!(tiny.size.height, px(16.));
+    }
+}
