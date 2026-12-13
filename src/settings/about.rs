@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
@@ -17,12 +17,16 @@ use crate::workspace::{
 /// keys up here finds both kinds.
 const CONTEXT: &str = "Terminal";
 /// Pre-rendered at 2x the displayed 72px: the GPU downscales images without
-/// smoothing, so the 512px icon would look jagged here.
-const ICON: &[u8] = include_bytes!("../../assets/pretty-about.png");
+/// smoothing, so the 512px icon would look jagged here. Built once, because a new
+/// `Image` gets a new id, which gpui treats as a new image to decode.
+static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    let bytes = include_bytes!("../../assets/pretty-about.png");
+    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+});
 pub(super) const VERSION: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
 
 pub(super) fn icon(size: Pixels) -> Img {
-    img(Arc::new(Image::from_bytes(ImageFormat::Png, ICON.to_vec()))).size(size)
+    img(ICON.clone()).size(size)
 }
 
 /// Looks the keys up in the live keymap so this list cannot drift from the
