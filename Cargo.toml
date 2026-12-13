@@ -2,6 +2,7 @@
 name = "pretty"
 version = "0.1.1"
 edition = "2024"
+rust-version = "1.95"
 authors = ["Grzegorz Blach <grzegorz@blach.dev>"]
 description = "Pretty terminal emulator"
 license = "GPL-3.0-or-later"

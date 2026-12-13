@@ -61,3 +61,34 @@ jobs:
         run: |
           cargo test --locked
           cargo test --locked --manifest-path xtask/Cargo.toml
+
+  # Builds and tests on the oldest Rust that Cargo.toml's `rust-version` allows. No lints here:
+  # older clippy and rustfmt judge some code differently from the versions above.
+  msrv:
+    name: test (rust-version)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      # Keep in step with `rust-version` in Cargo.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            xtask -> target
+
+      - name: Create patched dependencies
+        run: cargo setup
+
+      - name: Test
+        run: cargo test --locked
