@@ -1,4 +1,3 @@
-mod about;
 mod session;
 mod settings;
 mod terminal;
@@ -7,14 +6,14 @@ mod workspace;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
-use crate::settings::Settings;
+use crate::settings::{ACCENT, Settings};
 use crate::terminal::{
     BACKGROUND, Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown,
     ScrollPageUp, ScrollToBottom, ScrollToTop,
 };
 use crate::workspace::{
     ActivateTab, CloseTab, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenSettings, PrevTab,
-    ShowAbout, Workspace,
+    Workspace,
 };
 
 // Only listed icons are embedded, including the ones gpui-kit's controls use
@@ -23,17 +22,24 @@ use crate::workspace::{
 gpui_kit::assets::icon_assets!(
     AppAssets,
     [
+        AppWindow,
         Bell,
+        Blend,
         Check,
         ChevronDown,
         ChevronLeft,
         ChevronRight,
         Close,
         Inbox,
+        Info,
+        Keyboard,
         Minus,
+        Mouse,
         Plus,
         Search,
         SlidersHorizontal,
+        TextCursor,
+        Type,
         WindowClose,
         WindowMaximize,
         WindowMinimize,
@@ -49,8 +55,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new("ctrl-shift-left", MoveTabLeft, None),
         KeyBinding::new("ctrl-shift-right", MoveTabRight, None),
-        KeyBinding::new("ctrl-shift-h", ShowAbout, None),
-        KeyBinding::new("ctrl-,", OpenSettings, None),
+        // Linux reports Shift+, as `<` and drops Shift for symbols, so this is Ctrl+Shift+,.
+        KeyBinding::new("ctrl-<", OpenSettings, None),
     ]);
     let tab_keys = [
         "alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9", "alt-0",
@@ -92,6 +98,14 @@ fn main() {
             // The window root paints this color under everything; the terminal
             // paints its own background, with the configured opacity.
             theme.colors.background = transparent_black();
+            // The lime of the app icon marks what is on: switches, the slider, chosen buttons.
+            theme.colors.primary = rgb(ACCENT).into();
+            theme.colors.primary_hover = rgb(ACCENT).into();
+            theme.colors.primary_active = rgb(ACCENT).into();
+            theme.colors.primary_foreground = rgb(0x23262c).into();
+            theme.colors.slider_bar = rgb(ACCENT).into();
+            // Dims the terminal behind a dialog so the dialog stands out.
+            theme.colors.overlay = hsla(0., 0., 0., 0.6);
         });
         cx.set_global(Settings::load(cx));
         bind_keys(cx);

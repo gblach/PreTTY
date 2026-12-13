@@ -129,13 +129,12 @@ name and icon.
 | `Shift+PageUp` / `Shift+PageDown`       | Scroll one page up / down            |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down`     | Scroll one line up / down            |
 | `Ctrl+Shift+Home` / `Ctrl+Shift+End`    | Scroll to the top / bottom           |
-| `Ctrl+,`                                | Settings                             |
-| `Ctrl+Shift+H`                          | About window, lists these shortcuts  |
+| `Ctrl+Shift+,`                          | Settings                             |
 
 ## Configuration
 
-Settings are edited in the app (the sliders button in the tab bar, or `Ctrl+,`) and saved
-to `~/.config/pretty.toml`. The About window (`Ctrl+Shift+H`) lists all keyboard shortcuts.
+Settings are edited in the app (the sliders button in the tab bar, or `Ctrl+Shift+,`) and saved
+to `~/.config/pretty.toml`. Its Keyboard shortcuts section lists all of them.
 
 | Setting                  | Default     | Meaning                                            |
 | ------------------------ | ----------- | -------------------------------------------------- |

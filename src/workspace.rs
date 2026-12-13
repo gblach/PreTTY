@@ -1,5 +1,4 @@
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable, TitleBar, WindowExt, h_flex, v_flex, window_border,
@@ -7,8 +6,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::about;
-use crate::settings::{Settings, SettingsPanel};
+use crate::settings::{SURFACE, Settings, SettingsPanel};
 use crate::terminal::{Shell, TerminalEvent, TerminalView};
 
 actions!(
@@ -20,8 +18,7 @@ actions!(
         PrevTab,
         MoveTabLeft,
         MoveTabRight,
-        OpenSettings,
-        ShowAbout
+        OpenSettings
     ]
 );
 
@@ -255,22 +252,14 @@ impl Workspace {
         let panel = cx.new(|cx| SettingsPanel::new(window, cx));
         // The theme background is transparent so the window can be see-through;
         // the dialog needs an opaque surface of its own.
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let about = Button::new("about")
-                .cursor_pointer()
-                .outline()
-                .label("About & shortcuts")
-                .on_click(|_, window, cx| {
-                    window.close_dialog(cx);
-                    about::open(window, cx);
-                });
+        window.open_dialog(cx, move |dialog, _, _| {
             dialog
-                .title("Settings")
-                .w(px(560.))
-                .rounded_none()
-                .bg(cx.theme().popover)
+                .w(px(780.))
+                .p_0()
+                .rounded(px(12.))
+                .border_color(hsla(0., 0., 1., 0.1))
+                .bg(rgb(SURFACE))
                 .child(panel.clone())
-                .footer(DialogFooter::new().child(about))
         });
     }
 
@@ -414,7 +403,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| {
                 this.move_tab(this.active, this.active + 1, cx)
             }))
-            .on_action(|_: &ShowAbout, window, cx| about::open(window, cx))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )

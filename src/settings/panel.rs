@@ -1,0 +1,567 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    ActiveTheme, Icon, IndexPath, Selectable, Sizable, StyledExt, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::about;
+use super::{
+    CursorShape, MAX_COLUMNS, MAX_FONT_SIZE, MAX_OPACITY, MAX_ROWS, MIN_COLUMNS, MIN_FONT_SIZE,
+    MIN_OPACITY, MIN_ROWS, Settings,
+};
+
+/// The lime of the app icon's prompt.
+pub const ACCENT: u32 = 0xcbd96e;
+/// The app icon's background gradient.
+const SLATE_TOP: u32 = 0x393d46;
+const SLATE_BOTTOM: u32 = 0x2a2d34;
+pub const SURFACE: u32 = 0x26292f;
+const CARD: u32 = 0x2e3138;
+
+type FontList = SearchableVec<SharedString>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Font,
+    Cursor,
+    Window,
+    Background,
+    Shortcuts,
+    Mouse,
+    About,
+}
+
+impl Page {
+    const SETTINGS: [Self; 4] = [Self::Font, Self::Cursor, Self::Window, Self::Background];
+    const HELP: [Self; 3] = [Self::Shortcuts, Self::Mouse, Self::About];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Font => "Font",
+            Self::Cursor => "Cursor",
+            Self::Window => "Window",
+            Self::Background => "Background",
+            Self::Shortcuts => "Keyboard shortcuts",
+            Self::Mouse => "Mouse",
+            Self::About => "About",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Shortcuts => "Keyboard shortcuts",
+            page => page.label(),
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Font => "How text looks in the terminal",
+            Self::Cursor => "Shape and blinking of the text cursor",
+            Self::Window => "Size and frame of the window",
+            Self::Background => "Opacity, stripes and the bell",
+            Self::Shortcuts => "Keys for tabs, the clipboard and scrolling",
+            Self::Mouse => "Selecting, copying and pasting",
+            Self::About => env!("CARGO_PKG_DESCRIPTION"),
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Font => IconName::Type,
+            Self::Cursor => IconName::TextCursor,
+            Self::Window => IconName::AppWindow,
+            Self::Background => IconName::Blend,
+            Self::Shortcuts => IconName::Keyboard,
+            Self::Mouse => IconName::Mouse,
+            Self::About => IconName::Info,
+        }
+    }
+}
+
+/// gpui exposes no fixed-pitch flag, so compare the widths of a narrow, a wide
+/// and a medium glyph. Fonts missing these glyphs (symbols, emoji) are skipped.
+fn is_monospace(text_system: &TextSystem, family: &str) -> bool {
+    let font_id = text_system.resolve_font(&font(family.to_string()));
+    let widths: Option<Vec<Pixels>> = ['i', 'W', 'm']
+        .into_iter()
+        .map(|ch| {
+            text_system
+                .advance(font_id, px(16.), ch)
+                .ok()
+                .map(|size| size.width)
+        })
+        .collect();
+    widths.is_some_and(|widths| widths.iter().all(|width| *width == widths[0]))
+}
+
+/// The input's value, if it is a number within `min..=max`. Typing produces
+/// partial values like "1" on the way to "12", which are ignored.
+fn number_value(state: &Entity<InputState>, min: f32, max: f32, cx: &App) -> Option<f32> {
+    let value = state.read(cx).value().parse::<f32>().ok()?;
+    (min..=max).contains(&value).then_some(value)
+}
+
+fn number_input(
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f64,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .default_value(value.to_string())
+            .min(min as f64)
+            .max(max as f64)
+            .step(step)
+    })
+}
+
+pub struct SettingsPanel {
+    page: Page,
+    font_family: Entity<SelectState<FontList>>,
+    font_size: Entity<InputState>,
+    window_columns: Entity<InputState>,
+    window_rows: Entity<InputState>,
+    opacity: Entity<SliderState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsPanel {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = cx.global::<Settings>().clone();
+
+        let text_system = cx.text_system().clone();
+        let mut fonts = text_system.all_font_names();
+        fonts.retain(|family| is_monospace(&text_system, family));
+        fonts.sort();
+        fonts.dedup();
+        let selected = fonts
+            .iter()
+            .position(|name| *name == settings.font.family)
+            .map(IndexPath::new);
+        let fonts = SearchableVec::new(
+            fonts
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        );
+        let font_family =
+            cx.new(|cx| SelectState::new(fonts, selected, window, cx).searchable(true));
+
+        let size = settings.font.size;
+        let font_size = number_input(size, MIN_FONT_SIZE, MAX_FONT_SIZE, 1., window, cx);
+        let columns = settings.window.columns as f32;
+        let window_columns = number_input(columns, MIN_COLUMNS, MAX_COLUMNS, 1., window, cx);
+        let rows = settings.window.rows as f32;
+        let window_rows = number_input(rows, MIN_ROWS, MAX_ROWS, 1., window, cx);
+        let percent = settings.background.opacity as f32;
+        let opacity = cx.new(|_| {
+            SliderState::new()
+                .min(MIN_OPACITY)
+                .max(MAX_OPACITY)
+                .step(5.)
+                .default_value(percent)
+        });
+
+        let subscriptions = vec![
+            cx.subscribe(&font_family, |_, _, event: &SelectEvent<FontList>, cx| {
+                if let SelectEvent::Confirm(Some(family)) = event {
+                    Settings::update(cx, |settings| settings.font.family = family.to_string());
+                }
+            }),
+            cx.subscribe(&font_size, |_, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(size) = number_value(&state, MIN_FONT_SIZE, MAX_FONT_SIZE, cx)
+                {
+                    Settings::update(cx, |settings| settings.font.size = size);
+                }
+            }),
+            cx.subscribe(&window_columns, |_, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(columns) = number_value(&state, MIN_COLUMNS, MAX_COLUMNS, cx)
+                {
+                    Settings::update(cx, |settings| settings.window.columns = columns as u16);
+                }
+            }),
+            cx.subscribe(&window_rows, |_, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(rows) = number_value(&state, MIN_ROWS, MAX_ROWS, cx)
+                {
+                    Settings::update(cx, |settings| settings.window.rows = rows as u16);
+                }
+            }),
+            cx.subscribe(&opacity, |_, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
+                let opacity = value.end() as u8;
+                // A drag sends a change for every mouse move, and each update writes the file.
+                if cx.global::<Settings>().background.opacity != opacity {
+                    Settings::update(cx, |settings| settings.background.opacity = opacity);
+                }
+            }),
+            cx.observe_global::<Settings>(|_, cx| cx.notify()),
+        ];
+
+        Self {
+            page: Page::Font,
+            font_family,
+            font_size,
+            window_columns,
+            window_rows,
+            opacity,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+/// A settings row: name and a short explanation on the left, the control
+/// right-aligned, so every value lines up in one column.
+fn row(title: &'static str, description: &'static str, control: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .gap_6()
+        .py_3()
+        .justify_between()
+        .child(
+            v_flex()
+                .gap_1()
+                .min_w_0()
+                .child(div().text_sm().font_medium().child(title))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(description),
+                ),
+        )
+        .child(h_flex().flex_shrink_0().justify_end().child(control))
+}
+
+/// Rows on one rounded surface, split by thin lines.
+pub(super) fn card(rows: impl IntoIterator<Item = Div>) -> Div {
+    v_flex()
+        .px_4()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(hsla(0., 0., 1., 0.06))
+        .bg(rgb(CARD))
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            row.when(index > 0, |row| {
+                row.border_t_1().border_color(hsla(0., 0., 1., 0.08))
+            })
+        }))
+}
+
+impl SettingsPanel {
+    fn nav_item(&self, page: Page, cx: &mut Context<Self>) -> Stateful<Div> {
+        let selected = page == self.page;
+        let accent: Hsla = rgb(ACCENT).into();
+        let color = if selected {
+            accent
+        } else {
+            rgb(0xc9ccd2).into()
+        };
+        h_flex()
+            .id(page.label())
+            .relative()
+            .gap_3()
+            .px_3()
+            .py(px(7.))
+            .rounded(px(7.))
+            .text_sm()
+            .text_color(color)
+            .cursor_pointer()
+            .map(|item| {
+                if selected {
+                    item.bg(accent.opacity(0.13)).font_semibold().child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(px(8.))
+                            .bottom(px(8.))
+                            .w(px(3.))
+                            .rounded(px(1.5))
+                            .bg(accent),
+                    )
+                } else {
+                    item.hover(|style| style.bg(hsla(0., 0., 1., 0.06)))
+                }
+            })
+            .child(Icon::new(page.icon()).size_4().text_color(color))
+            .child(page.label())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.page = page;
+                cx.notify();
+            }))
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let group = |label: &'static str| {
+            div()
+                .px_3()
+                .pt_5()
+                .pb_1()
+                .text_xs()
+                .font_bold()
+                .text_color(rgb(0x7d828b))
+                .child(label)
+        };
+        let header = h_flex().gap_3().px_2().child(about::icon(px(40.))).child(
+            v_flex()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_bold()
+                        .text_color(white())
+                        .child("PreTTY"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(about::VERSION),
+                ),
+        );
+        v_flex()
+            .w(px(220.))
+            .h_full()
+            .flex_shrink_0()
+            .px_3()
+            .pt_5()
+            .gap_0p5()
+            // The dialog surface does not clip its children, so the sidebar rounds its own
+            // corners to match the surface.
+            .rounded_l(px(11.))
+            .border_r_1()
+            .border_color(hsla(0., 0., 1., 0.07))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(rgb(SLATE_TOP), 0.),
+                linear_color_stop(rgb(SLATE_BOTTOM), 1.),
+            ))
+            .child(header)
+            .child(group("SETTINGS"))
+            .children(Page::SETTINGS.map(|page| self.nav_item(page, cx)))
+            .child(group("HELP"))
+            .children(Page::HELP.map(|page| self.nav_item(page, cx)))
+    }
+
+    fn render_font(&self, cx: &App) -> Div {
+        let settings = cx.global::<Settings>();
+        let font_family = div().w(px(220.)).child(Select::new(&self.font_family));
+        let font_size = div().w(px(140.)).child(NumberInput::new(&self.font_size));
+        let bright_bold = Switch::new("bright-bold")
+            .cursor_pointer()
+            .checked(settings.font.bright_bold)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.font.bright_bold = *checked);
+            });
+        card([
+            row("Family", "Installed monospace fonts", font_family, cx),
+            row("Size", "Text size in pixels", font_size, cx),
+            row(
+                "Bright bold",
+                "Draw bold text in brighter colors",
+                bright_bold,
+                cx,
+            ),
+        ])
+    }
+
+    fn render_cursor(&self, cx: &App) -> Div {
+        let settings = cx.global::<Settings>();
+        let cursor_shape = ButtonGroup::new("cursor-shape")
+            .small()
+            .children(CursorShape::ALL.map(|shape| {
+                let button = Button::new(shape.label())
+                    .label(shape.label())
+                    .cursor_pointer();
+                if shape == settings.cursor.shape {
+                    button.primary().selected(true)
+                } else {
+                    button.outline()
+                }
+            }))
+            .on_click(|clicked, _, cx| {
+                if let Some(&index) = clicked.first() {
+                    Settings::update(cx, |settings| {
+                        settings.cursor.shape = CursorShape::ALL[index]
+                    });
+                }
+            });
+        let cursor_blink = Switch::new("cursor-blink")
+            .cursor_pointer()
+            .checked(settings.cursor.blink)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.cursor.blink = *checked);
+            });
+        card([
+            row(
+                "Shape",
+                "Programs like vim can still change it",
+                cursor_shape,
+                cx,
+            ),
+            row("Blinking", "Blink the cursor while idle", cursor_blink, cx),
+        ])
+    }
+
+    fn render_window(&self, cx: &App) -> Div {
+        let settings = cx.global::<Settings>();
+        let window_size = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(120.))
+                    .child(NumberInput::new(&self.window_columns)),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("×"),
+            )
+            .child(div().w(px(120.)).child(NumberInput::new(&self.window_rows)));
+        let titlebar = Switch::new("titlebar")
+            .cursor_pointer()
+            .checked(settings.window.titlebar)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.window.titlebar = *checked);
+            });
+        let maximized = Switch::new("maximized")
+            .cursor_pointer()
+            .checked(settings.window.maximized)
+            .on_click(|checked, window, cx| {
+                Settings::update(cx, |settings| settings.window.maximized = *checked);
+                if window.is_maximized() != *checked {
+                    window.zoom_window();
+                }
+            });
+        card([
+            row("Size", "Columns × rows of the terminal", window_size, cx),
+            row("Maximized", "Open the window maximized", maximized, cx),
+            row(
+                "Title bar",
+                "When hidden, drag a tab to move the window",
+                titlebar,
+                cx,
+            ),
+        ])
+    }
+
+    fn render_background(&self, cx: &App) -> Div {
+        let settings = cx.global::<Settings>();
+        let opacity = h_flex()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(180.))
+                    .cursor_pointer()
+                    .child(Slider::new(&self.opacity)),
+            )
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_sm()
+                    .text_right()
+                    .child(format!("{}%", settings.background.opacity)),
+            );
+        let zebra = Switch::new("zebra")
+            .cursor_pointer()
+            .checked(settings.background.zebra)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.background.zebra = *checked);
+            });
+        let bell = Switch::new("visual-bell")
+            .cursor_pointer()
+            .checked(settings.background.visual_bell)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.background.visual_bell = *checked);
+            });
+        card([
+            row(
+                "Opacity",
+                "Terminal background; 100% is opaque",
+                opacity,
+                cx,
+            ),
+            row(
+                "Zebra stripes",
+                "Shade every other row for easier reading",
+                zebra,
+                cx,
+            ),
+            row(
+                "Visual bell",
+                "Flash the terminal and mark background tabs",
+                bell,
+                cx,
+            ),
+        ])
+    }
+}
+
+impl Render for SettingsPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = match self.page {
+            Page::Font => self.render_font(cx),
+            Page::Cursor => self.render_cursor(cx),
+            Page::Window => self.render_window(cx),
+            Page::Background => self.render_background(cx),
+            Page::Shortcuts => about::render_shortcuts(window, cx),
+            Page::Mouse => about::render_mouse(cx),
+            Page::About => about::render_about(cx),
+        };
+        // A fixed height keeps the dialog from jumping when pages of different length swap.
+        let height = (window.viewport_size().height * 0.85).min(px(820.));
+
+        h_flex()
+            .h(height)
+            .items_start()
+            .child(self.render_sidebar(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pt_6()
+                    .child(
+                        div()
+                            .px_8()
+                            .text_2xl()
+                            .font_bold()
+                            .text_color(white())
+                            .child(self.page.title()),
+                    )
+                    .child(
+                        div()
+                            .px_8()
+                            .pt_1()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.page.description()),
+                    )
+                    .child(
+                        div()
+                            .id("settings-page")
+                            .flex_1()
+                            .min_h_0()
+                            .mt_5()
+                            .px_8()
+                            .pb_6()
+                            .child(page)
+                            .overflow_y_scrollbar(),
+                    ),
+            )
+    }
+}
