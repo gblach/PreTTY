@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use super::TerminalView;
 use super::frame::{
-    build_frame, cell_size, center_grid, paint_frame, scrollbar_thumb, visible_links,
+    RenderOptions, build_frame, cell_size, center_grid, paint_frame, scrollbar_thumb, visible_links,
 };
 use super::palette::{
     BACKGROUND, CONTAINER_BACKGROUND, FOREGROUND, ROOT_BACKGROUND, SSH_BACKGROUND, rgb_from_u32,
@@ -90,6 +90,15 @@ impl Render for TerminalView {
         } else {
             CursorStyle::IBeam
         };
+        let options = RenderOptions {
+            font,
+            bright_bold,
+            focused,
+            cursor_on,
+            background_override,
+            opacity,
+            zebra,
+        };
 
         div()
             .id("terminal")
@@ -131,13 +140,7 @@ impl Render for TerminalView {
                             &term,
                             hovered_link.as_ref(),
                             hovered_hyperlink.as_ref(),
-                            &font,
-                            bright_bold,
-                            focused,
-                            cursor_on,
-                            background_override,
-                            opacity,
-                            zebra,
+                            &options,
                         );
                         let thumb = scrollbar_thumb(
                             bounds,

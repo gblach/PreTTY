@@ -94,19 +94,31 @@ pub(super) fn visible_links<T>(term: &Term<T>, regex: &mut RegexSearch) -> Vec<M
     RegexIter::new(start, end, Direction::Right, term, regex).collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct RenderOptions {
+    pub(super) font: Font,
+    pub(super) bright_bold: bool,
+    pub(super) focused: bool,
+    pub(super) cursor_on: bool,
+    pub(super) background_override: Option<Rgb>,
+    pub(super) opacity: f32,
+    pub(super) zebra: bool,
+}
+
 pub(super) fn build_frame(
     term: &Term<Listener>,
     hovered_link: Option<&Match>,
     hovered_hyperlink: Option<&Hyperlink>,
-    font: &Font,
-    bright_bold: bool,
-    focused: bool,
-    cursor_on: bool,
-    background_override: Option<Rgb>,
-    opacity: f32,
-    zebra: bool,
+    options: &RenderOptions,
 ) -> Frame {
+    let &RenderOptions {
+        ref font,
+        bright_bold,
+        focused,
+        cursor_on,
+        background_override,
+        opacity,
+        zebra,
+    } = options;
     let content = term.renderable_content();
     let colors = content.colors;
     let offset = content.display_offset;
@@ -353,9 +365,21 @@ mod tests {
     use alacritty_terminal::vte::ansi::Processor;
 
     use super::{
-        Bounds, Column, GridPoint, LINK_PATTERN, Line, Listener, RegexSearch, Rgb, build_frame,
-        font, point, px, scrollbar_thumb, size, to_hsla, visible_links,
+        Bounds, Column, GridPoint, LINK_PATTERN, Line, Listener, RegexSearch, RenderOptions, Rgb,
+        build_frame, font, point, px, scrollbar_thumb, size, to_hsla, visible_links,
     };
+
+    fn plain_options() -> RenderOptions {
+        RenderOptions {
+            font: font("monospace"),
+            bright_bold: false,
+            focused: false,
+            cursor_on: false,
+            background_override: None,
+            opacity: 1.,
+            zebra: false,
+        }
+    }
 
     fn links(text: &str) -> Vec<String> {
         let mut term = Term::new(Config::default(), &TermSize::new(80, 5), VoidListener);
@@ -399,18 +423,7 @@ mod tests {
         let text = "e\u{301}x \u{2764}\u{fe0f} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}!";
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
             .advance(&mut term, text.as_bytes());
-        let frame = build_frame(
-            &term,
-            None,
-            None,
-            &font("monospace"),
-            false,
-            false,
-            false,
-            None,
-            1.,
-            false,
-        );
+        let frame = build_frame(&term, None, None, &plain_options());
         let text: String = frame
             .chunks
             .iter()
@@ -446,18 +459,7 @@ mod tests {
         let mut regex = RegexSearch::new(LINK_PATTERN).expect("link pattern is valid");
         let regex_link = visible_links(&term, &mut regex).pop();
         let underlined = |hovered_link, hovered_hyperlink| {
-            let frame = build_frame(
-                &term,
-                hovered_link,
-                hovered_hyperlink,
-                &font("monospace"),
-                false,
-                false,
-                false,
-                None,
-                1.,
-                false,
-            );
+            let frame = build_frame(&term, hovered_link, hovered_hyperlink, &plain_options());
             let chunk = frame.chunks.first().expect("text on the first row");
             let mut start = 0;
             let mut underlined = String::new();
@@ -483,18 +485,7 @@ mod tests {
         );
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
             .advance(&mut term, b"\x1b[4;58;2;255;0;0mred\x1b[59mtext\x1b[0m");
-        let frame = build_frame(
-            &term,
-            None,
-            None,
-            &font("monospace"),
-            false,
-            false,
-            false,
-            None,
-            1.,
-            false,
-        );
+        let frame = build_frame(&term, None, None, &plain_options());
         let runs = &frame.chunks.first().expect("text on the first row").runs;
         let colors: Vec<_> = runs
             .iter()
