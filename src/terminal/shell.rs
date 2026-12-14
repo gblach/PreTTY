@@ -26,7 +26,8 @@ pub struct Shell {
     pub(super) term: Arc<FairMutex<Term<Listener>>>,
     pub(super) notifier: Notifier,
     pub(super) events: UnboundedReceiver<TermEvent>,
-    pub(super) pty: File,
+    /// Shared so the session check can query it on a background thread.
+    pub(super) pty: Arc<File>,
     pub(super) shell_pid: u32,
 }
 
@@ -60,7 +61,7 @@ impl Shell {
             term,
             notifier,
             events,
-            pty: pty_file,
+            pty: Arc::new(pty_file),
             shell_pid,
         })
     }

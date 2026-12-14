@@ -73,7 +73,7 @@ pub struct TerminalView {
     /// Runs while the left button drags a selection, scrolling when the pointer is past an edge.
     drag_scroll: Option<Task<()>>,
     drag_position: Point<Pixels>,
-    pty: File,
+    pty: Arc<File>,
     shell_pid: u32,
     session: SessionKind,
     session_check_pending: bool,
@@ -232,13 +232,17 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn update_session(&mut self, cx: &mut Context<Self>) {
+    fn update_session(
+        &mut self,
+        shell_in_foreground: bool,
+        session: SessionKind,
+        cx: &mut Context<Self>,
+    ) {
         self.session_check_pending = false;
         // A program may exit without restoring the cursor it set, e.g. a steady one in an editor.
-        if session::shell_in_foreground(&self.pty, self.shell_pid) {
+        if shell_in_foreground {
             self.term.lock().set_cursor_style(None);
         }
-        let session = session::detect(&self.pty, self.shell_pid);
         // A tint is only replaced by one of higher priority and otherwise stays until the shell
         // is back in the foreground, so it does not flicker while child processes come and go.
         if session > self.session || (session == SessionKind::Local && session != self.session) {
@@ -255,9 +259,22 @@ impl TerminalView {
             return;
         }
         self.session_check_pending = true;
+        let pty = self.pty.clone();
+        let shell_pid = self.shell_pid;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SESSION_CHECK_DELAY).await;
-            let _ = this.update(cx, |this, cx| this.update_session(cx));
+            let background = cx.background_executor().clone();
+            background.timer(SESSION_CHECK_DELAY).await;
+            let (shell_in_foreground, session) = background
+                .spawn(async move {
+                    (
+                        session::shell_in_foreground(&pty, shell_pid),
+                        session::detect(&pty, shell_pid),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.update_session(shell_in_foreground, session, cx)
+            });
         })
         .detach();
     }
