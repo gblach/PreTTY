@@ -1,3 +1,4 @@
+mod args;
 mod session;
 mod settings;
 mod terminal;
@@ -6,6 +7,7 @@ mod workspace;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
+use crate::args::{Action, HELP};
 use crate::settings::{ACCENT, Settings};
 use crate::terminal::{
     BACKGROUND, Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown,
@@ -87,6 +89,21 @@ fn bind_keys(cx: &mut App) {
 }
 
 fn main() {
+    let launch = match args::parse(lexopt::Parser::from_env()) {
+        Ok(Action::Run(launch)) => launch,
+        Ok(Action::Help) => {
+            println!("{HELP}");
+            return;
+        }
+        Ok(Action::Version) => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Err(err) => {
+            eprintln!("pretty: {err}\nTry 'pretty --help' for more information.");
+            std::process::exit(2);
+        }
+    };
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -124,7 +141,7 @@ fn main() {
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Workspace::new(window, cx))
+            cx.new(|cx| Workspace::new(launch, window, cx))
         })
         .expect("failed to open window");
         cx.activate(true);

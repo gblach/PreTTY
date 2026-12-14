@@ -6,6 +6,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use std::path::PathBuf;
+
+use crate::args::Launch;
 use crate::settings::{SURFACE, Settings, SettingsPanel};
 use crate::terminal::{Shell, TerminalEvent, TerminalView};
 
@@ -74,7 +77,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.observe_global_in::<Settings>(window, |this, window, cx| {
             let background = cx.global::<Settings>().window_background();
             if background != this.window_background {
@@ -116,7 +119,7 @@ impl Workspace {
             _settings: settings,
             _bounds: bounds,
         };
-        this.new_tab(window, cx);
+        this.open_tab(launch.working_directory, launch.command, window, cx);
         this
     }
 
@@ -187,15 +190,20 @@ impl Workspace {
         }
     }
 
-    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let working_directory = self
-            .tabs
-            .get(self.active)
-            .and_then(|tab| tab.view.read(cx).working_directory());
-        let view = match Shell::spawn(cx.global::<Settings>().term_config(), working_directory) {
+    /// An empty `command` runs the user's shell.
+    fn open_tab(
+        &mut self,
+        working_directory: Option<PathBuf>,
+        command: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = command.first().cloned().unwrap_or_else(|| "shell".into());
+        let config = cx.global::<Settings>().term_config();
+        let view = match Shell::spawn(config, working_directory, command) {
             Ok(shell) => cx.new(|cx| TerminalView::new(shell, window, cx)),
             Err(err) => {
-                eprintln!("failed to start shell: {err}");
+                eprintln!("failed to start {name}: {err}");
                 // Without a first tab the window would stay empty, so give up with
                 // a failing exit status instead.
                 if self.tabs.is_empty() {
@@ -222,6 +230,14 @@ impl Workspace {
             _subscription: subscription,
         });
         self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let working_directory = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.view.read(cx).working_directory());
+        self.open_tab(working_directory, Vec::new(), window, cx);
     }
 
     fn cycle(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {

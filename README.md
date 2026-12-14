@@ -115,6 +115,17 @@ install -Dm644 assets/pretty.svg ~/.local/share/icons/hicolor/scalable/apps/pret
 The window's app ID is `pretty`, matching `pretty.desktop`, so docks and task bars show PreTTY's
 name and icon.
 
+## Command line
+
+| Option                      | Action                                                              |
+| --------------------------- | ------------------------------------------------------------------- |
+| `--working-directory DIR`   | Start the first tab in `DIR`                                        |
+| `-e COMMAND [ARGS...]`      | Run `COMMAND` in the first tab instead of the shell; must be last   |
+| `-h`, `--help`              | Show the options                                                    |
+| `--version`                 | Show the version                                                    |
+
+When the `-e` command exits, its tab closes, like a shell that exits.
+
 ## Keyboard shortcuts
 
 | Shortcut                                | Action                               |

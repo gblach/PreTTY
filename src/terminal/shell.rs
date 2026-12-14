@@ -32,10 +32,19 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn spawn(config: Config, working_directory: Option<PathBuf>) -> io::Result<Self> {
+    /// An empty `command` runs the user's shell.
+    pub fn spawn(
+        config: Config,
+        working_directory: Option<PathBuf>,
+        command: Vec<String>,
+    ) -> io::Result<Self> {
         let (tx, events) = unbounded();
         let listener = Listener(tx);
+        let mut command = command.into_iter();
         let options = tty::Options {
+            shell: command
+                .next()
+                .map(|program| tty::Shell::new(program, command.collect())),
             working_directory,
             env: HashMap::from([
                 ("TERM".into(), "xterm-256color".into()),

@@ -14,6 +14,7 @@ dirs = "7"
 fontdb = "0.23"
 futures = "0.3"
 gpui-kit = "0.10"
+lexopt = "0.3"
 rustix = { version = "1", features = ["process", "termios"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
