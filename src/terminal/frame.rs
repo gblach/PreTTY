@@ -58,30 +58,53 @@ fn push_rect(rects: &mut Vec<BackgroundRect>, line: usize, col: usize, cols: usi
     });
 }
 
-fn push_char(chunk: &mut TextChunk, c: char, zerowidth: &[char], run: TextRun) {
+fn push_char(
+    chunk: &mut TextChunk,
+    c: char,
+    zerowidth: &[char],
+    font: &Font,
+    color: Hsla,
+    underline: Option<UnderlineStyle>,
+    strikethrough: Option<StrikethroughStyle>,
+) {
+    let len = c.len_utf8() + zerowidth.iter().map(|c| c.len_utf8()).sum::<usize>();
     chunk.text.push(c);
     chunk.text.extend(zerowidth);
     if let Some(last) = chunk.runs.last_mut()
-        && last.font == run.font
-        && last.color == run.color
-        && last.underline == run.underline
-        && last.strikethrough == run.strikethrough
+        && last.font == *font
+        && last.color == color
+        && last.underline == underline
+        && last.strikethrough == strikethrough
     {
-        last.len += run.len;
+        last.len += len;
         return;
     }
-    chunk.runs.push(run);
+    chunk.runs.push(TextRun {
+        len,
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline,
+        strikethrough,
+    });
 }
 
-fn cell_font(base: &Font, flags: Flags) -> Font {
-    let mut font = base.clone();
-    if flags.contains(Flags::BOLD) {
-        font.weight = FontWeight::BOLD;
-    }
-    if flags.contains(Flags::ITALIC) {
-        font.style = FontStyle::Italic;
-    }
-    font
+/// Indexed by `font_variant`.
+fn font_variants(base: &Font) -> [Font; 4] {
+    [(false, false), (true, false), (false, true), (true, true)].map(|(bold, italic)| {
+        let mut font = base.clone();
+        if bold {
+            font.weight = FontWeight::BOLD;
+        }
+        if italic {
+            font.style = FontStyle::Italic;
+        }
+        font
+    })
+}
+
+fn font_variant(flags: Flags) -> usize {
+    usize::from(flags.contains(Flags::BOLD)) | usize::from(flags.contains(Flags::ITALIC)) << 1
 }
 
 pub(super) fn visible_links<T>(term: &Term<T>, regex: &mut RegexSearch) -> Vec<Match> {
@@ -130,6 +153,7 @@ pub(super) fn build_frame(
     let cursor_color = to_hsla(resolve(Color::Named(NamedColor::Cursor), colors));
     let cursor = content.cursor;
     let block_cursor = focused && cursor_on && cursor.shape == CursorShape::Block;
+    let fonts = font_variants(font);
 
     let mut rects = Vec::new();
     let mut chunks: Vec<TextChunk> = Vec::new();
@@ -206,27 +230,21 @@ pub(super) fn build_frame(
         // into a wall of underlines.
         let link = hovered_link.is_some_and(|link| link.contains(&point))
             || hovered_hyperlink.is_some_and(|hovered| cell.hyperlink().as_ref() == Some(hovered));
-        let run = TextRun {
-            len: c.len_utf8() + zerowidth.iter().map(|c| c.len_utf8()).sum::<usize>(),
-            font: cell_font(font, flags),
-            color: fg,
-            background_color: None,
-            underline: (link || flags.intersects(Flags::ALL_UNDERLINES)).then_some(
-                UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(underline_color),
-                    wavy: flags.contains(Flags::UNDERCURL),
-                },
-            ),
-            strikethrough: flags
-                .contains(Flags::STRIKEOUT)
-                .then_some(StrikethroughStyle {
-                    thickness: px(1.),
-                    color: decoration_color,
-                }),
-        };
+        let underline =
+            (link || flags.intersects(Flags::ALL_UNDERLINES)).then_some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(underline_color),
+                wavy: flags.contains(Flags::UNDERCURL),
+            });
+        let strikethrough = flags
+            .contains(Flags::STRIKEOUT)
+            .then_some(StrikethroughStyle {
+                thickness: px(1.),
+                color: decoration_color,
+            });
         let chunk = chunks.last_mut().expect("a chunk was pushed above");
-        push_char(chunk, c, zerowidth, run);
+        let font = &fonts[font_variant(flags)];
+        push_char(chunk, c, zerowidth, font, fg, underline, strikethrough);
     }
 
     let cursor_line = cursor.point.line.0 + offset as i32;
