@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, Notify, WindowSize};
 use alacritty_terminal::event_loop::{Msg, Notifier};
@@ -25,6 +25,7 @@ mod palette;
 mod render;
 mod shell;
 
+use frame::bell_last_pulse;
 use links::{Hover, Link, PATH_PATTERN, URL_PATTERN};
 use palette::default_rgb;
 use shell::Listener;
@@ -49,9 +50,22 @@ actions!(
 );
 
 const DEFAULT_TITLE: &str = "Terminal";
-const BLINK_INTERVAL: Duration = Duration::from_millis(530);
-const SESSION_CHECK_DELAY: Duration = Duration::from_millis(500);
-const BELL_FLASH: Duration = Duration::from_millis(150);
+// GTK's default: a full blink takes 1200 ms.
+const BLINK_INTERVAL: Duration = Duration::from_millis(600);
+const BLINK_TIMEOUT: Duration = Duration::from_secs(10);
+const SESSION_CHECK_DELAY: Duration = Duration::from_millis(250);
+// Mutter's limits against photosensitive seizures: at most two flashes a second, and a
+// double flash after a quiet spell so the first bell is not missed.
+const BELL_MIN_GAP: Duration = Duration::from_millis(500);
+const BELL_DOUBLE_AFTER: Duration = Duration::from_secs(3);
+
+struct BellFlash {
+    rang: Instant,
+    /// Set by the first frame that draws the flash, so the frames fall on the same points of
+    /// the curve every time, whenever between two frames the bell rang.
+    start: Option<Instant>,
+    flashes: u32,
+}
 
 pub enum TerminalEvent {
     TitleChanged,
@@ -83,8 +97,8 @@ pub struct TerminalView {
     /// Runs only while this view is focused in an active window.
     blink: Option<Task<()>>,
     _focus: [Subscription; 3],
-    /// Ends the current bell flash; replacing it restarts the flash.
-    bell_flash: Option<Task<()>>,
+    /// The last flash, kept after it fades so the next bell knows how long ago it was.
+    bell_flash: Option<BellFlash>,
     _settings: Subscription,
     url_regex: RegexSearch,
     path_regex: RegexSearch,
@@ -209,16 +223,23 @@ impl TerminalView {
         }
     }
 
-    /// Shows the cursor and counts a full interval before it is hidden again.
+    /// Shows the cursor and counts a full interval before it is hidden again. Like GTK, blinking
+    /// stops with the cursor shown after a while without input, so an idle app does not keep
+    /// waking up.
     fn start_blink(&mut self, cx: &mut Context<Self>) {
         self.cursor_on = true;
         self.blink = Some(cx.spawn(async move |this, cx| {
-            loop {
+            let started = Instant::now();
+            while started.elapsed() < BLINK_TIMEOUT {
                 cx.background_executor().timer(BLINK_INTERVAL).await;
                 if this.update(cx, |this, cx| this.blink(cx)).is_err() {
-                    break;
+                    return;
                 }
             }
+            let _ = this.update(cx, |this, cx| {
+                this.cursor_on = true;
+                cx.notify();
+            });
         }));
     }
 
@@ -287,13 +308,24 @@ impl TerminalView {
         if !cx.global::<Settings>().background.visual_bell {
             return;
         }
-        self.bell_flash = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(BELL_FLASH).await;
-            let _ = this.update(cx, |this, cx| {
-                this.bell_flash = None;
-                cx.notify();
+        let now = Instant::now();
+        // Counted from the last pulse, so a double flash and the flashes after it read as a
+        // pair followed by an even beat.
+        let since_last = self.bell_flash.as_ref().map(|flash| {
+            now.saturating_duration_since(flash.rang + bell_last_pulse(flash.flashes))
+        });
+        if since_last.is_none_or(|since| since >= BELL_MIN_GAP) {
+            let flashes = if since_last.is_some_and(|since| since < BELL_DOUBLE_AFTER) {
+                1
+            } else {
+                2
+            };
+            self.bell_flash = Some(BellFlash {
+                rang: now,
+                start: None,
+                flashes,
             });
-        }));
+        }
         cx.emit(TerminalEvent::Bell);
         cx.notify();
     }

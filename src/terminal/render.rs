@@ -1,10 +1,13 @@
+use std::time::Instant;
+
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::vte::ansi::NamedColor;
 use gpui_kit::*;
 
 use super::TerminalView;
 use super::frame::{
-    RenderOptions, build_frame, cell_size, center_grid, paint_frame, scrollbar_thumb,
+    RenderOptions, bell_flash_alpha, build_frame, cell_size, center_grid, paint_frame,
+    scrollbar_thumb,
 };
 use super::links::{Target, visible_paths, visible_urls};
 use super::palette::{
@@ -23,7 +26,13 @@ impl Render for TerminalView {
         let cell = cell_size(window.text_system(), settings);
         let focused = self.focus_handle.is_focused(window);
         let cursor_on = self.cursor_on;
-        let flash = self.bell_flash.is_some();
+        let flash = self.bell_flash.as_mut().and_then(|flash| {
+            let start = *flash.start.get_or_insert_with(Instant::now);
+            bell_flash_alpha(start.elapsed().as_secs_f32(), flash.flashes)
+        });
+        if flash.is_some() {
+            window.request_animation_frame();
+        }
         let opacity = settings.opacity();
         let zebra = settings.background.zebra;
         let bright_bold = settings.font.bright_bold;
@@ -173,8 +182,8 @@ impl Render for TerminalView {
                                 to_hsla(rgb_from_u32(FOREGROUND)).alpha(0.4),
                             ));
                         }
-                        if flash {
-                            window.paint_quad(fill(bounds, hsla(0., 0., 1., 0.15)));
+                        if let Some(alpha) = flash {
+                            window.paint_quad(fill(bounds, hsla(0., 0., 1., alpha)));
                         }
                         let move_view = paint_view.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use alacritty_terminal::grid::Indexed;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Flags, Hyperlink};
@@ -11,6 +13,13 @@ use crate::settings::Settings;
 
 const LINE_HEIGHT: f32 = 1.3;
 const SCROLLBAR_WIDTH: Pixels = px(4.);
+/// Each flash fades in and out over this time, like Mutter's visual alert.
+const BELL_FADE: f32 = 0.05;
+/// About one frame at 60 Hz at full strength, so a frame that comes late still shows the peak.
+const BELL_HOLD: f32 = 0.02;
+/// Between the pulses of a double flash, so they read as two flashes and not one flicker.
+const BELL_GAP: f32 = 0.15;
+const BELL_ALPHA: f32 = 0.15;
 const SCROLLBAR_MIN_HEIGHT: Pixels = px(16.);
 struct BackgroundRect {
     line: usize,
@@ -99,6 +108,33 @@ fn font_variants(base: &Font) -> [Font; 4] {
 
 fn font_variant(flags: Flags) -> usize {
     usize::from(flags.contains(Flags::BOLD)) | usize::from(flags.contains(Flags::ITALIC)) << 1
+}
+
+/// When the last pulse of a run of `flashes` flashes starts, counted from the first.
+pub(super) fn bell_last_pulse(flashes: u32) -> Duration {
+    let cycle = 2. * BELL_FADE + BELL_HOLD + BELL_GAP;
+    Duration::from_secs_f32(cycle * flashes.saturating_sub(1) as f32)
+}
+
+/// The strength of the bell overlay `elapsed` seconds into a run of `flashes` flashes, or `None`
+/// once they are over. The ease-in curve matches Mutter's.
+pub(super) fn bell_flash_alpha(elapsed: f32, flashes: u32) -> Option<f32> {
+    let pulse = 2. * BELL_FADE + BELL_HOLD;
+    let cycle = pulse + BELL_GAP;
+    if elapsed >= pulse * flashes as f32 + BELL_GAP * flashes.saturating_sub(1) as f32 {
+        return None;
+    }
+    let t = elapsed % cycle;
+    let progress = if t < BELL_FADE {
+        t / BELL_FADE
+    } else if t < BELL_FADE + BELL_HOLD {
+        1.
+    } else if t < pulse {
+        (pulse - t) / BELL_FADE
+    } else {
+        0.
+    };
+    Some(BELL_ALPHA * progress * progress)
 }
 
 pub(super) struct RenderOptions {
@@ -369,8 +405,8 @@ mod tests {
 
     use super::super::links::{URL_PATTERN, visible_urls};
     use super::{
-        Bounds, Listener, RenderOptions, Rgb, build_frame, font, point, px, scrollbar_thumb, size,
-        to_hsla,
+        BELL_ALPHA, Bounds, Duration, Listener, RenderOptions, Rgb, bell_flash_alpha,
+        bell_last_pulse, build_frame, font, point, px, scrollbar_thumb, size, to_hsla,
     };
 
     fn plain_options() -> RenderOptions {
@@ -383,6 +419,23 @@ mod tests {
             opacity: 1.,
             zebra: false,
         }
+    }
+
+    #[test]
+    fn bell_flash_fades_in_and_out() {
+        let alpha = |ms: f32, flashes| bell_flash_alpha(ms / 1000., flashes);
+        let close = |a: Option<f32>, b: f32| (a.unwrap() - b).abs() < 1e-6;
+        assert_eq!(alpha(0., 1), Some(0.));
+        assert!(close(alpha(25., 1), BELL_ALPHA / 4.));
+        assert!(close(alpha(50., 1), BELL_ALPHA));
+        assert!(close(alpha(66., 1), BELL_ALPHA));
+        assert!(close(alpha(95., 1), BELL_ALPHA / 4.));
+        assert_eq!(alpha(121., 1), None);
+        assert_eq!(alpha(200., 2), Some(0.));
+        assert!(close(alpha(330., 2), BELL_ALPHA));
+        assert_eq!(alpha(391., 2), None);
+        assert_eq!(bell_last_pulse(1), Duration::ZERO);
+        assert_eq!(bell_last_pulse(2).as_millis(), 270);
     }
 
     #[test]
