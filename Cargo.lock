@@ -4827,11 +4827,13 @@ version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "dirs 7.0.0",
+ "fontdb",
  "futures",
  "gpui-kit",
  "rustix",
  "serde",
  "toml 1.2.1+spec-1.1.0",
+ "ttf-parser",
 ]
 
 [[package]]

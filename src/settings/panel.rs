@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
@@ -86,20 +88,46 @@ impl Page {
     }
 }
 
-/// gpui exposes no fixed-pitch flag, so compare the widths of a narrow, a wide
-/// and a medium glyph. Fonts missing these glyphs (symbols, emoji) are skipped.
-fn is_monospace(text_system: &TextSystem, family: &str) -> bool {
-    let font_id = text_system.resolve_font(&font(family.to_string()));
-    let widths: Option<Vec<Pixels>> = ['i', 'W', 'm']
+/// Built on a background thread the first time the settings open, and kept for the rest of the
+/// run, so a font installed meanwhile shows up only after a restart.
+static MONOSPACE_FONTS: OnceLock<Vec<SharedString>> = OnceLock::new();
+
+/// Some monospace fonts, such as Noto Sans Mono, do not set the fixed-pitch flag, so compare the
+/// widths of a narrow, a wide and a medium glyph too. Fonts missing these glyphs (symbols, emoji)
+/// are skipped.
+fn has_equal_advances(data: &[u8], index: u32) -> bool {
+    let Ok(face) = ttf_parser::Face::parse(data, index) else {
+        return false;
+    };
+    let widths: Option<Vec<u16>> = ['i', 'W', 'm']
         .into_iter()
         .map(|ch| {
-            text_system
-                .advance(font_id, px(16.), ch)
-                .ok()
-                .map(|size| size.width)
+            face.glyph_index(ch)
+                .and_then(|id| face.glyph_hor_advance(id))
         })
         .collect();
     widths.is_some_and(|widths| widths.iter().all(|width| *width == widths[0]))
+}
+
+/// Uses a font database of its own, which is dropped afterwards. Asking gpui's text system
+/// instead would load every installed font into it for good.
+fn monospace_fonts() -> Vec<SharedString> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut fonts: Vec<SharedString> = db
+        .faces()
+        .filter(|face| {
+            face.monospaced
+                || db
+                    .with_face_data(face.id, has_equal_advances)
+                    .unwrap_or(false)
+        })
+        .filter_map(|face| face.families.first())
+        .map(|(family, _)| SharedString::from(family.clone()))
+        .collect();
+    fonts.sort();
+    fonts.dedup();
+    fonts
 }
 
 /// The input's value, if it is a number within `min..=max`. Typing produces
@@ -140,23 +168,30 @@ impl SettingsPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.global::<Settings>().clone();
 
-        let text_system = cx.text_system().clone();
-        let mut fonts = text_system.all_font_names();
-        fonts.retain(|family| is_monospace(&text_system, family));
-        fonts.sort();
-        fonts.dedup();
+        let fonts = MONOSPACE_FONTS.get().cloned().unwrap_or_default();
         let selected = fonts
             .iter()
             .position(|name| *name == settings.font.family)
             .map(IndexPath::new);
-        let fonts = SearchableVec::new(
-            fonts
-                .into_iter()
-                .map(SharedString::from)
-                .collect::<Vec<_>>(),
-        );
-        let font_family =
-            cx.new(|cx| SelectState::new(fonts, selected, window, cx).searchable(true));
+        let font_family = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(fonts), selected, window, cx).searchable(true)
+        });
+        if MONOSPACE_FONTS.get().is_none() {
+            let fonts = cx
+                .background_executor()
+                .spawn(async { MONOSPACE_FONTS.get_or_init(monospace_fonts).clone() });
+            let family = SharedString::from(settings.font.family.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                let fonts = fonts.await;
+                this.update_in(cx, |this, window, cx| {
+                    this.font_family.update(cx, |state, cx| {
+                        state.set_items(SearchableVec::new(fonts), window, cx);
+                        state.set_selected_value(&family, window, cx);
+                    });
+                })
+            })
+            .detach();
+        }
 
         let size = settings.font.size;
         let font_size = number_input(size, MIN_FONT_SIZE, MAX_FONT_SIZE, 1., window, cx);

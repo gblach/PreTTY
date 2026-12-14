@@ -11,11 +11,13 @@ publish = false
 [dependencies]
 alacritty_terminal = "0.26"
 dirs = "7"
+fontdb = "0.23"
 futures = "0.3"
 gpui-kit = "0.10"
 rustix = { version = "1", features = ["process", "termios"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+ttf-parser = "0.25"
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
