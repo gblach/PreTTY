@@ -35,13 +35,20 @@ enum Page {
     Cursor,
     Window,
     Background,
+    Links,
     Shortcuts,
     Mouse,
     About,
 }
 
 impl Page {
-    const SETTINGS: [Self; 4] = [Self::Font, Self::Cursor, Self::Window, Self::Background];
+    const SETTINGS: [Self; 5] = [
+        Self::Font,
+        Self::Cursor,
+        Self::Window,
+        Self::Background,
+        Self::Links,
+    ];
     const HELP: [Self; 3] = [Self::Shortcuts, Self::Mouse, Self::About];
 
     fn label(self) -> &'static str {
@@ -50,6 +57,7 @@ impl Page {
             Self::Cursor => "Cursor",
             Self::Window => "Window",
             Self::Background => "Background",
+            Self::Links => "Links",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Mouse => "Mouse",
             Self::About => "About",
@@ -69,6 +77,7 @@ impl Page {
             Self::Cursor => "Shape and blinking of the text cursor",
             Self::Window => "Size and frame of the window",
             Self::Background => "Opacity, stripes and the bell",
+            Self::Links => "Which text opens with Ctrl+click",
             Self::Shortcuts => "Keys for tabs, the clipboard and scrolling",
             Self::Mouse => "Selecting, copying and pasting",
             Self::About => env!("CARGO_PKG_DESCRIPTION"),
@@ -80,7 +89,8 @@ impl Page {
             Self::Font => IconName::Type,
             Self::Cursor => IconName::TextCursor,
             Self::Window => IconName::AppWindow,
-            Self::Background => IconName::Blend,
+            Self::Background => IconName::Wallpaper,
+            Self::Links => IconName::Link,
             Self::Shortcuts => IconName::Keyboard,
             Self::Mouse => IconName::Mouse,
             Self::About => IconName::Info,
@@ -544,6 +554,43 @@ impl SettingsPanel {
             ),
         ])
     }
+
+    fn render_links(&self, cx: &App) -> Div {
+        let links = &cx.global::<Settings>().links;
+        let urls = Switch::new("link-urls")
+            .cursor_pointer()
+            .checked(links.urls)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.links.urls = *checked);
+            });
+        let paths = Switch::new("link-paths")
+            .cursor_pointer()
+            .checked(links.paths)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.links.paths = *checked);
+            });
+        let osc8 = Switch::new("link-osc8")
+            .cursor_pointer()
+            .checked(links.osc8)
+            .on_click(|checked, _, cx| {
+                Settings::update(cx, |settings| settings.links.osc8 = *checked);
+            });
+        card([
+            row("URLs", "Text like https://, ftp:// or mailto:", urls, cx),
+            row(
+                "File paths",
+                "Paths to files that exist, like ~/notes.txt or ./src",
+                paths,
+                cx,
+            ),
+            row(
+                "OSC 8 links",
+                "Links that programs print, e.g. ls --hyperlink",
+                osc8,
+                cx,
+            ),
+        ])
+    }
 }
 
 impl Render for SettingsPanel {
@@ -553,6 +600,7 @@ impl Render for SettingsPanel {
             Page::Cursor => self.render_cursor(cx),
             Page::Window => self.render_window(cx),
             Page::Background => self.render_background(cx),
+            Page::Links => self.render_links(cx),
             Page::Shortcuts => about::render_shortcuts(window, cx),
             Page::Mouse => about::render_mouse(cx),
             Page::About => about::render_about(cx),

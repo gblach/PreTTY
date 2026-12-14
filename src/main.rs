@@ -24,7 +24,6 @@ gpui_kit::assets::icon_assets!(
     [
         AppWindow,
         Bell,
-        Blend,
         Check,
         ChevronDown,
         ChevronLeft,
@@ -33,6 +32,7 @@ gpui_kit::assets::icon_assets!(
         Inbox,
         Info,
         Keyboard,
+        Link,
         Minus,
         Mouse,
         Plus,
@@ -40,6 +40,7 @@ gpui_kit::assets::icon_assets!(
         SlidersHorizontal,
         TextCursor,
         Type,
+        Wallpaper,
         WindowClose,
         WindowMaximize,
         WindowMinimize,

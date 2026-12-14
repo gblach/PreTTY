@@ -111,6 +111,7 @@ pub struct Settings {
     pub cursor: CursorSettings,
     pub window: WindowSettings,
     pub background: BackgroundSettings,
+    pub links: LinkSettings,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -130,6 +131,27 @@ impl Default for BackgroundSettings {
             opacity: 100,
             zebra: false,
             visual_bell: true,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkSettings {
+    /// Addresses like https://example.com in plain text.
+    pub urls: bool,
+    /// Paths to existing files, like ~/notes.txt, in plain text.
+    pub paths: bool,
+    /// Links that programs print with OSC 8, e.g. `ls --hyperlink`.
+    pub osc8: bool,
+}
+
+impl Default for LinkSettings {
+    fn default() -> Self {
+        Self {
+            urls: true,
+            paths: true,
+            osc8: true,
         }
     }
 }

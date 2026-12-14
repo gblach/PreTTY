@@ -6,12 +6,13 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{TermMode, viewport_to_point};
 use gpui_kit::*;
 
-use super::frame::visible_links;
 use super::keys::key_to_bytes;
+use super::links::{Hover, Target, hyperlink_text, misleading};
 use super::{
     Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
     ScrollToBottom, ScrollToTop, TerminalView,
 };
+use crate::settings::Settings;
 
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -33,6 +34,35 @@ impl TerminalView {
             alacritty_terminal::index::Point::new(line, Column(col)),
         );
         (point, side)
+    }
+
+    pub(super) fn hover_at(&self, position: Point<Pixels>, cx: &App) -> Hover {
+        let (point, _) = self.grid_point(position);
+        let term = self.term.lock();
+        let hyperlink = cx
+            .global::<Settings>()
+            .links
+            .osc8
+            .then(|| term.grid()[point].hyperlink())
+            .flatten();
+        if let Some(hyperlink) = hyperlink {
+            // A click opens the OSC 8 link first, so the detected link under it is not shown.
+            let misleading = misleading(&hyperlink_text(&term, point, &hyperlink), hyperlink.uri());
+            return Hover {
+                link: None,
+                hyperlink: Some(hyperlink),
+                misleading,
+            };
+        }
+        let link = self
+            .links
+            .iter()
+            .find(|link| link.range.contains(&point))
+            .cloned();
+        Hover {
+            link,
+            ..Hover::default()
+        }
     }
 
     pub(super) fn key_down(
@@ -87,17 +117,14 @@ impl TerminalView {
         if !event.modifiers.control || event.click_count != 1 || self.selected_text().is_some() {
             return;
         }
-        let (point, _) = self.grid_point(event.position);
-        let term = self.term.lock();
-        if let Some(hyperlink) = term.grid()[point].hyperlink() {
+        let hover = self.hover_at(event.position, cx);
+        if let Some(hyperlink) = hover.hyperlink {
             cx.open_url(hyperlink.uri());
-            return;
-        }
-        let link = visible_links(&term, &mut self.link_regex)
-            .into_iter()
-            .find(|link| link.contains(&point));
-        if let Some(link) = link {
-            cx.open_url(&term.bounds_to_string(*link.start(), *link.end()));
+        } else if let Some(link) = hover.link {
+            match link.target {
+                Target::Url(url) => cx.open_url(&url),
+                Target::Path(path) => cx.open_with_system(&path),
+            }
         }
     }
 
@@ -107,41 +134,13 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (point, _) = self.grid_point(event.position);
-        let hyperlink = self.term.lock().grid()[point].hyperlink();
-        // A click opens the OSC 8 link first, so the regex link under it is not highlighted.
-        let link = match hyperlink {
-            Some(_) => None,
-            None => self
-                .links
-                .iter()
-                .find(|link| link.contains(&point))
-                .cloned(),
-        };
-        let ctrl_held = event.modifiers.control;
+        self.pointer = Some(event.position);
+        let hover = self.hover_at(event.position, cx);
         let uri_on_right = event.position.y > self.bounds.bottom() - self.cell.height * 2.
             && event.position.x < self.bounds.center().x;
-        if link != self.hovered_link
-            || hyperlink != self.hovered_hyperlink
-            || ctrl_held != self.ctrl_held
-            || uri_on_right != self.uri_on_right
-        {
-            self.hovered_link = link;
-            self.hovered_hyperlink = hyperlink;
-            self.ctrl_held = ctrl_held;
+        if hover != self.hover || uri_on_right != self.uri_on_right {
+            self.hover = hover;
             self.uri_on_right = uri_on_right;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn modifiers_changed(
-        &mut self,
-        event: &ModifiersChangedEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.modifiers.control != self.ctrl_held {
-            self.ctrl_held = event.modifiers.control;
             cx.notify();
         }
     }

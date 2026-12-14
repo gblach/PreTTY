@@ -1,8 +1,7 @@
-use alacritty_terminal::grid::{Dimensions, Indexed};
-use alacritty_terminal::index::{Column, Direction, Line, Point as GridPoint};
+use alacritty_terminal::grid::Indexed;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Flags, Hyperlink};
-use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
+use alacritty_terminal::term::search::Match;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use gpui_kit::*;
 
@@ -13,11 +12,6 @@ use crate::settings::Settings;
 const LINE_HEIGHT: f32 = 1.3;
 const SCROLLBAR_WIDTH: Pixels = px(4.);
 const SCROLLBAR_MIN_HEIGHT: Pixels = px(16.);
-// The last character may not be punctuation, so a link at the end of a sentence like
-// "see https://example.com." does not take the full stop with it.
-pub(super) const LINK_PATTERN: &str =
-    r#"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|mailto:)[^\s<>"'`{}|\\^]*[^\s<>"'`{}|\\^.,;:!?)\]]"#;
-
 struct BackgroundRect {
     line: usize,
     col: usize,
@@ -105,16 +99,6 @@ fn font_variants(base: &Font) -> [Font; 4] {
 
 fn font_variant(flags: Flags) -> usize {
     usize::from(flags.contains(Flags::BOLD)) | usize::from(flags.contains(Flags::ITALIC)) << 1
-}
-
-pub(super) fn visible_links<T>(term: &Term<T>, regex: &mut RegexSearch) -> Vec<Match> {
-    let offset = term.grid().display_offset() as i32;
-    let start = GridPoint::new(Line(-offset), Column(0));
-    let end = GridPoint::new(
-        Line(term.screen_lines() as i32 - 1 - offset),
-        term.last_column(),
-    );
-    RegexIter::new(start, end, Direction::Right, term, regex).collect()
 }
 
 pub(super) struct RenderOptions {
@@ -377,14 +361,16 @@ pub(super) fn center_grid(bounds: Bounds<Pixels>, cell: Size<Pixels>) -> Bounds<
 
 #[cfg(test)]
 mod tests {
-    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::index::{Column, Line, Point as GridPoint};
+    use alacritty_terminal::term::search::RegexSearch;
     use alacritty_terminal::term::test::TermSize;
     use alacritty_terminal::term::{Config, Term};
     use alacritty_terminal::vte::ansi::Processor;
 
+    use super::super::links::{URL_PATTERN, visible_urls};
     use super::{
-        Bounds, Column, GridPoint, LINK_PATTERN, Line, Listener, RegexSearch, RenderOptions, Rgb,
-        build_frame, font, point, px, scrollbar_thumb, size, to_hsla, visible_links,
+        Bounds, Listener, RenderOptions, Rgb, build_frame, font, point, px, scrollbar_thumb, size,
+        to_hsla,
     };
 
     fn plain_options() -> RenderOptions {
@@ -397,38 +383,6 @@ mod tests {
             opacity: 1.,
             zebra: false,
         }
-    }
-
-    fn links(text: &str) -> Vec<String> {
-        let mut term = Term::new(Config::default(), &TermSize::new(80, 5), VoidListener);
-        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
-            .advance(&mut term, text.as_bytes());
-        let mut regex = RegexSearch::new(LINK_PATTERN).expect("link pattern is valid");
-        visible_links(&term, &mut regex)
-            .into_iter()
-            .map(|link| term.bounds_to_string(*link.start(), *link.end()))
-            .collect()
-    }
-
-    #[test]
-    fn detects_links() {
-        assert_eq!(
-            links("see https://example.com/a?b=1. or (http://x.org)\r\nftp://a file:///b/c"),
-            [
-                "https://example.com/a?b=1",
-                "http://x.org",
-                "ftp://a",
-                "file:///b/c"
-            ]
-        );
-        assert_eq!(
-            links("write to mailto:me@x.org, or git+ssh://host/repo.git"),
-            ["mailto:me@x.org", "git+ssh://host/repo.git"]
-        );
-        assert_eq!(
-            links("cd /home/user/dir ~/src ./a/b ../c\r\nls /etc localhost:80 12:30 mailto:"),
-            Vec::<String>::new()
-        );
     }
 
     #[test]
@@ -474,8 +428,8 @@ mod tests {
             hovered.as_ref().map(|link| link.uri()),
             Some("https://x.org")
         );
-        let mut regex = RegexSearch::new(LINK_PATTERN).expect("link pattern is valid");
-        let regex_link = visible_links(&term, &mut regex).pop();
+        let mut regex = RegexSearch::new(URL_PATTERN).expect("URL pattern is valid");
+        let regex_link = visible_urls(&term, &mut regex).pop().map(|link| link.range);
         let underlined = |hovered_link, hovered_hyperlink| {
             let frame = build_frame(&term, hovered_link, hovered_hyperlink, &plain_options());
             let chunk = frame.chunks.first().expect("text on the first row");

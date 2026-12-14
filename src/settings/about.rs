@@ -141,6 +141,7 @@ pub(super) fn render_mouse(cx: &App) -> Div {
         ("Select line", "Triple click"),
         ("Copy selection", "Right click"),
         ("Paste selection", "Middle click"),
+        ("Open link", "Ctrl+click"),
         ("Reorder tabs", "Drag tab"),
     ];
     card(

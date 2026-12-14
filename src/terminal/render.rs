@@ -4,13 +4,14 @@ use gpui_kit::*;
 
 use super::TerminalView;
 use super::frame::{
-    RenderOptions, build_frame, cell_size, center_grid, paint_frame, scrollbar_thumb, visible_links,
+    RenderOptions, build_frame, cell_size, center_grid, paint_frame, scrollbar_thumb,
 };
+use super::links::{Target, visible_paths, visible_urls};
 use super::palette::{
-    BACKGROUND, CONTAINER_BACKGROUND, FOREGROUND, ROOT_BACKGROUND, SSH_BACKGROUND, rgb_from_u32,
-    to_hsla,
+    BACKGROUND, CONTAINER_BACKGROUND, FOREGROUND, ROOT_BACKGROUND, SSH_BACKGROUND, WARNING,
+    rgb_from_u32, to_hsla,
 };
-use crate::session::SessionKind;
+use crate::session::{self, SessionKind};
 use crate::settings::Settings;
 
 impl Render for TerminalView {
@@ -26,6 +27,7 @@ impl Render for TerminalView {
         let opacity = settings.opacity();
         let zebra = settings.background.zebra;
         let bright_bold = settings.font.bright_bold;
+        let link_settings = settings.links.clone();
         let background_override = match self.session {
             SessionKind::Local => None,
             SessionKind::Container => Some(rgb_from_u32(CONTAINER_BACKGROUND)),
@@ -48,23 +50,39 @@ impl Render for TerminalView {
                 term.screen_lines(),
             );
             if self.links_key != Some(key) {
-                self.links = visible_links(&term, &mut self.link_regex);
+                self.links.clear();
+                if link_settings.urls {
+                    self.links = visible_urls(&term, &mut self.url_regex);
+                }
+                if link_settings.paths
+                    && let Some(cwd) = session::working_directory(self.shell_pid)
+                {
+                    let home = dirs::home_dir();
+                    let paths = visible_paths(&term, &mut self.path_regex, &cwd, home.as_deref());
+                    self.links.extend(paths);
+                }
                 self.links_key = Some(key);
             }
         }
-        // New output moves text, so a remembered link may no longer be where it was.
-        let links = &self.links;
-        self.hovered_link = self.hovered_link.take().filter(|link| links.contains(link));
-        let (hovered_link, hovered_hyperlink) = if self.ctrl_held {
-            (self.hovered_link.clone(), self.hovered_hyperlink.clone())
-        } else {
-            (None, None)
-        };
+        // New output or scrolling moves text under a still pointer, so look again at what is there.
+        if let Some(pointer) = self.pointer {
+            self.hover = self.hover_at(pointer, cx);
+        }
+        let hovered_link = self.hover.link.as_ref().map(|link| link.range.clone());
+        let hovered_hyperlink = self.hover.hyperlink.clone();
         // OSC 8 text may differ from where the link really goes, so show the real target.
-        let uri = match (&hovered_hyperlink, &hovered_link) {
+        let uri = match (&self.hover.hyperlink, &self.hover.link) {
             (Some(hyperlink), _) => Some(hyperlink.uri().to_owned()),
-            (None, Some(link)) => Some(term.lock().bounds_to_string(*link.start(), *link.end())),
+            (None, Some(link)) => Some(match &link.target {
+                Target::Url(url) => url.clone(),
+                Target::Path(path) => path.display().to_string(),
+            }),
             (None, None) => None,
+        };
+        let bar_color = if self.hover.misleading {
+            rgb_from_u32(WARNING)
+        } else {
+            rgb_from_u32(FOREGROUND)
         };
         let uri_bar = uri.map(|uri| {
             let bar = div()
@@ -73,12 +91,12 @@ impl Render for TerminalView {
                 .max_w(relative(0.8))
                 .px_1()
                 .border_1()
-                .border_color(to_hsla(rgb_from_u32(FOREGROUND)).alpha(0.4))
+                .border_color(to_hsla(bar_color).alpha(0.4))
                 .bg(to_hsla(background))
-                .text_color(to_hsla(rgb_from_u32(FOREGROUND)))
+                .text_color(to_hsla(bar_color))
                 .font_family(font_family)
                 .text_size(font_size)
-                .child(uri);
+                .child(format!("{uri} - Ctrl+click to open"));
             if self.uri_on_right {
                 bar.right_1()
             } else {
@@ -119,7 +137,6 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_scroll(cx.listener(Self::scroll_wheel))
             .cursor(cursor)
             .relative()

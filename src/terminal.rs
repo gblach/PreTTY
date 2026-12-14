@@ -7,8 +7,7 @@ use alacritty_terminal::event::{Event as TermEvent, Notify, WindowSize};
 use alacritty_terminal::event_loop::{Msg, Notifier};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Hyperlink;
-use alacritty_terminal::term::search::{Match, RegexSearch};
+use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{ClipboardType, Term};
 use alacritty_terminal::vte::ansi::Handler;
@@ -21,11 +20,12 @@ use crate::settings::Settings;
 mod frame;
 mod input;
 mod keys;
+mod links;
 mod palette;
 mod render;
 mod shell;
 
-use frame::LINK_PATTERN;
+use links::{Hover, Link, PATH_PATTERN, URL_PATTERN};
 use palette::default_rgb;
 use shell::Listener;
 
@@ -86,17 +86,16 @@ pub struct TerminalView {
     /// Ends the current bell flash; replacing it restarts the flash.
     bell_flash: Option<Task<()>>,
     _settings: Subscription,
-    link_regex: RegexSearch,
+    url_regex: RegexSearch,
+    path_regex: RegexSearch,
     /// Links found by the last render, so hovering does not search the screen again.
-    links: Vec<Match>,
-    /// Display offset and grid size `links` were searched at; `None` after new output. A render
-    /// for anything else, such as a blink tick, reuses `links`.
+    links: Vec<Link>,
+    /// Display offset and grid size `links` were searched at; `None` after new output or a
+    /// settings change. A render for anything else, such as a blink tick, reuses `links`.
     links_key: Option<(usize, usize, usize)>,
-    hovered_link: Option<Match>,
-    hovered_hyperlink: Option<Hyperlink>,
-    /// Links are underlined, shown and opened only while Ctrl is held, so a stray click on
-    /// untrusted output cannot open one.
-    ctrl_held: bool,
+    /// Last pointer position, so the hover can follow text that scrolls under a still pointer.
+    pointer: Option<Point<Pixels>>,
+    hover: Hover,
     /// The URI bar moves to the bottom-right corner so it does not cover the pointer.
     uri_on_right: bool,
 }
@@ -144,6 +143,7 @@ impl TerminalView {
             this.term
                 .lock()
                 .set_options(cx.global::<Settings>().term_config());
+            this.links_key = None;
             cx.notify();
         });
         Self {
@@ -168,12 +168,12 @@ impl TerminalView {
             _focus: focus,
             bell_flash: None,
             _settings: settings,
-            link_regex: RegexSearch::new(LINK_PATTERN).expect("link pattern is valid"),
+            url_regex: RegexSearch::new(URL_PATTERN).expect("URL pattern is valid"),
+            path_regex: RegexSearch::new(PATH_PATTERN).expect("path pattern is valid"),
             links: Vec::new(),
             links_key: None,
-            hovered_link: None,
-            hovered_hyperlink: None,
-            ctrl_held: false,
+            pointer: None,
+            hover: Hover::default(),
             uri_on_right: false,
         }
     }

@@ -10,6 +10,8 @@ pub(super) const FOREGROUND: u32 = 0xc5c8c6;
 pub const BACKGROUND: u32 = 0x1d1f21;
 const CURSOR: u32 = 0xc5c8c6;
 pub(super) const SELECTION: u32 = 0x373b41;
+/// Marks a link whose text names another host than the one it goes to.
+pub(super) const WARNING: u32 = 0xcc6666;
 pub(super) const ROOT_BACKGROUND: u32 = 0x3d0c0c;
 pub(super) const SSH_BACKGROUND: u32 = 0x0c1a3d;
 pub(super) const CONTAINER_BACKGROUND: u32 = 0x093015;
