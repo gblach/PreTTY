@@ -140,10 +140,13 @@ fn main() {
             }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let window = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Workspace::new(launch, window, cx))
+        });
+        cx.spawn(async move |_| {
+            window.await.expect("failed to open window");
         })
-        .expect("failed to open window");
+        .detach();
         cx.activate(true);
     });
 }

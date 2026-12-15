@@ -11,9 +11,9 @@ publish = false
 [dependencies]
 alacritty_terminal = "0.26"
 dirs = "7"
-fontdb = "0.23"
+fontdb = "0.24"
 futures = "0.3"
-gpui-kit = "0.10"
+gpui-kit = "1"
 lexopt = "0.3"
 rustix = { version = "1", features = ["process", "termios"] }
 serde = { version = "1", features = ["derive"] }
@@ -22,7 +22,7 @@ ttf-parser = "0.25"
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
-gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 
 [profile.release]
 lto = "thin"
