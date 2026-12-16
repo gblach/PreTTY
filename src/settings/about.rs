@@ -99,6 +99,7 @@ pub(super) fn render_about(cx: &App) -> Div {
             details
                 .into_iter()
                 .map(|(label, value)| shortcut(label, value, cx)),
+            cx,
         ))
 }
 
@@ -131,6 +132,7 @@ pub(super) fn render_shortcuts(window: &Window, cx: &App) -> Div {
         shortcuts
             .into_iter()
             .map(|(label, keys)| shortcut(label, keys, cx)),
+        cx,
     )
 }
 
@@ -148,5 +150,6 @@ pub(super) fn render_mouse(cx: &App) -> Div {
         mouse_actions
             .into_iter()
             .map(|(label, action)| shortcut(label, action, cx)),
+        cx,
     )
 }

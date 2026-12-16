@@ -1,7 +1,8 @@
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Sizable, TitleBar, WindowExt, h_flex, v_flex, window_border,
+    ActiveTheme, IconName, Sizable, Theme, ThemeMode, TitleBar, WindowExt, h_flex, v_flex,
+    window_border,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -9,7 +10,7 @@ use gpui_kit::*;
 use std::path::PathBuf;
 
 use crate::args::Launch;
-use crate::settings::{SURFACE, Settings, SettingsPanel};
+use crate::settings::{ACCENT, Settings, SettingsPanel, chrome};
 use crate::terminal::{Shell, TerminalEvent, TerminalView};
 
 actions!(
@@ -74,6 +75,43 @@ pub struct Workspace {
     remaximize: bool,
     _settings: Subscription,
     _bounds: Subscription,
+    _appearance: Subscription,
+}
+
+/// Makes the tab bar, title bar and dialogs light or dark with the terminal theme.
+pub fn apply_theme(cx: &mut App) {
+    let palette = cx.global::<Settings>().palette(cx.window_appearance());
+    let light = palette.light;
+    // Changing the mode reloads gpui-kit's stock colors, so the edits below must come after it.
+    if cx.theme().is_dark() == light {
+        let mode = if light {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        Theme::change(mode, None, cx);
+    }
+    let background = palette.background;
+    let foreground = if light { palette.foreground } else { 0xffffff };
+    Theme::update(cx, |theme| {
+        // gpui-kit's active tab overlaps the bar's bottom border to join the terminal below, so
+        // it must have the terminal's background to line up.
+        theme.colors.tab_active = rgb(background).into();
+        theme.colors.tab_active_foreground = rgb(foreground).into();
+        theme.colors.tab_foreground = rgb(0x808080).into();
+        // The window root paints this color under everything; the terminal
+        // paints its own background, with the configured opacity.
+        theme.colors.background = transparent_black();
+        // The lime of the app icon marks what is on: switches, the slider, chosen buttons.
+        theme.colors.primary = rgb(ACCENT).into();
+        theme.colors.primary_hover = rgb(ACCENT).into();
+        theme.colors.primary_active = rgb(ACCENT).into();
+        theme.colors.primary_foreground = rgb(0x23262c).into();
+        theme.colors.slider_bar = rgb(ACCENT).into();
+        // The backdrop behind the settings dialog stays, so a click outside still closes it, but
+        // it no longer darkens the terminal.
+        theme.colors.overlay = transparent_black();
+    });
 }
 
 impl Workspace {
@@ -107,6 +145,7 @@ impl Workspace {
                 window.zoom_window();
             }
         });
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| apply_theme(cx));
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
@@ -118,6 +157,7 @@ impl Workspace {
             remaximize: false,
             _settings: settings,
             _bounds: bounds,
+            _appearance: appearance,
         };
         this.open_tab(launch.working_directory, launch.command, window, cx);
         this
@@ -268,13 +308,14 @@ impl Workspace {
         let panel = cx.new(|cx| SettingsPanel::new(window, cx));
         // The theme background is transparent so the window can be see-through;
         // the dialog needs an opaque surface of its own.
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let chrome = chrome(cx);
             dialog
                 .w(px(780.))
                 .p_0()
                 .rounded(px(12.))
-                .border_color(hsla(0., 0., 1., 0.1))
-                .bg(rgb(SURFACE))
+                .border_color(chrome.line(0.1))
+                .bg(rgb(chrome.surface))
                 .child(panel.clone())
         });
     }

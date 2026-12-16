@@ -31,7 +31,7 @@ use palette::default_rgb;
 use shell::Listener;
 
 pub use frame::cell_size;
-pub use palette::BACKGROUND;
+pub use palette::{ColorTheme, Palette};
 pub use shell::Shell;
 
 actions!(
@@ -100,6 +100,8 @@ pub struct TerminalView {
     /// The last flash, kept after it fades so the next bell knows how long ago it was.
     bell_flash: Option<BellFlash>,
     _settings: Subscription,
+    /// Redraws when the desktop switches between light and dark, for the Auto theme.
+    _appearance: Subscription,
     url_regex: RegexSearch,
     path_regex: RegexSearch,
     /// Links found by the last render, so hovering does not search the screen again.
@@ -160,6 +162,7 @@ impl TerminalView {
             this.links_key = None;
             cx.notify();
         });
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
         Self {
             term,
             notifier,
@@ -182,6 +185,7 @@ impl TerminalView {
             _focus: focus,
             bell_flash: None,
             _settings: settings,
+            _appearance: appearance,
             url_regex: RegexSearch::new(URL_PATTERN).expect("URL pattern is valid"),
             path_regex: RegexSearch::new(PATH_PATTERN).expect("path pattern is valid"),
             links: Vec::new(),
@@ -354,7 +358,9 @@ impl TerminalView {
                 cx.write_to_primary(ClipboardItem::new_string(text));
             }
             TermEvent::ColorRequest(index, format) => {
-                let color = self.term.lock().colors()[index].unwrap_or_else(|| default_rgb(index));
+                let palette = cx.global::<Settings>().palette(cx.window_appearance());
+                let color =
+                    self.term.lock().colors()[index].unwrap_or_else(|| default_rgb(palette, index));
                 self.write(format(color).into_bytes());
             }
             TermEvent::PtyWrite(text) => self.write(text.into_bytes()),

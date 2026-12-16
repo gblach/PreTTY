@@ -8,12 +8,12 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-use crate::terminal::cell_size;
+use crate::terminal::{ColorTheme, Palette, cell_size};
 
 mod about;
 mod panel;
 
-pub use panel::{ACCENT, SURFACE, SettingsPanel};
+pub use panel::{ACCENT, SettingsPanel, chrome};
 
 const MIN_FONT_SIZE: f32 = 6.;
 const MAX_FONT_SIZE: f32 = 72.;
@@ -110,8 +110,49 @@ pub struct Settings {
     pub font: FontSettings,
     pub cursor: CursorSettings,
     pub window: WindowSettings,
+    pub theme: ThemeSettings,
     pub background: BackgroundSettings,
     pub links: LinkSettings,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+    /// Follow the desktop's light or dark style.
+    Auto,
+}
+
+impl Appearance {
+    const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::Auto];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+            Self::Auto => "Auto",
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeSettings {
+    pub appearance: Appearance,
+    pub dark: ColorTheme,
+    pub light: ColorTheme,
+}
+
+impl Default for ThemeSettings {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::Dark,
+            dark: ColorTheme::TomorrowNight,
+            light: ColorTheme::Paper,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -218,6 +259,25 @@ impl Settings {
         });
     }
 
+    /// `system` is the desktop's style, used when the appearance is Auto.
+    pub fn palette(&self, system: WindowAppearance) -> &'static Palette {
+        let light = match self.theme.appearance {
+            Appearance::Auto => {
+                matches!(
+                    system,
+                    WindowAppearance::Light | WindowAppearance::VibrantLight
+                )
+            }
+            Appearance::Light => true,
+            Appearance::Dark => false,
+        };
+        if light {
+            self.theme.light.palette()
+        } else {
+            self.theme.dark.palette()
+        }
+    }
+
     pub fn opacity(&self) -> f32 {
         self.background.opacity as f32 / 100.
     }
@@ -279,7 +339,9 @@ impl Settings {
 mod tests {
     use alacritty_terminal::term::Osc52;
 
-    use super::{CursorShape, Settings, write_atomic};
+    use gpui_kit::WindowAppearance;
+
+    use super::{Appearance, CursorShape, Settings, write_atomic};
 
     #[test]
     fn writes_into_missing_directory_without_leftovers() {
@@ -294,6 +356,21 @@ mod tests {
             .collect();
         assert_eq!(names, ["pretty.toml"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn auto_follows_the_desktop_style() {
+        let mut settings = Settings::default();
+        let light = WindowAppearance::Light;
+        let dark = WindowAppearance::VibrantDark;
+        assert!(!settings.palette(light).light);
+        settings.theme.appearance = Appearance::Auto;
+        assert!(settings.palette(light).light);
+        assert!(!settings.palette(dark).light);
+        settings.theme.appearance = Appearance::Dark;
+        assert!(!settings.palette(light).light);
+        settings.theme.appearance = Appearance::Light;
+        assert!(settings.palette(dark).light);
     }
 
     #[test]

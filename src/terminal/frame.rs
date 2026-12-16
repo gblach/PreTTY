@@ -8,7 +8,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use gpui_kit::*;
 
 use super::Listener;
-use super::palette::{SELECTION, bright, dim, resolve, rgb_from_u32, stripe_color, to_hsla};
+use super::palette::{Palette, bright, dim, resolve, stripe_color, to_hsla};
 use crate::settings::Settings;
 
 const LINE_HEIGHT: f32 = 1.3;
@@ -145,6 +145,7 @@ pub(super) struct RenderOptions {
     pub(super) background_override: Option<Rgb>,
     pub(super) opacity: f32,
     pub(super) zebra: bool,
+    pub(super) palette: &'static Palette,
 }
 
 pub(super) fn build_frame(
@@ -161,16 +162,17 @@ pub(super) fn build_frame(
         background_override,
         opacity,
         zebra,
+        palette,
     } = options;
     let content = term.renderable_content();
     let colors = content.colors;
     let offset = content.display_offset;
     let resolve_cell = |color: Color| match (color, background_override) {
         (Color::Named(NamedColor::Background), Some(background)) => background,
-        _ => resolve(color, colors),
+        _ => resolve(color, colors, palette),
     };
     let background = resolve_cell(Color::Named(NamedColor::Background));
-    let cursor_color = to_hsla(resolve(Color::Named(NamedColor::Cursor), colors));
+    let cursor_color = to_hsla(resolve(Color::Named(NamedColor::Cursor), colors, palette));
     let cursor = content.cursor;
     let block_cursor = focused && cursor_on && cursor.shape == CursorShape::Block;
     let fonts = font_variants(font);
@@ -199,14 +201,14 @@ pub(super) fn build_frame(
             std::mem::swap(&mut fg, &mut bg);
         }
         if flags.contains(Flags::DIM) {
-            fg = dim(fg);
+            fg = dim(fg, background);
         }
         let (mut fg, mut bg) = (to_hsla(fg), to_hsla(bg));
         let selected = content
             .selection
             .is_some_and(|s| s.contains_cell(&indexed, cursor.point, cursor.shape));
         if selected {
-            bg = to_hsla(rgb_from_u32(SELECTION));
+            bg = to_hsla(palette.selection());
         }
         if block_cursor && point == cursor.point {
             bg = cursor_color;
@@ -280,7 +282,7 @@ pub(super) fn build_frame(
     Frame {
         rects,
         chunks,
-        stripes: zebra.then(|| to_hsla(stripe_color(background)).alpha(opacity)),
+        stripes: zebra.then(|| to_hsla(stripe_color(background, palette.light)).alpha(opacity)),
         cursor,
     }
 }
@@ -404,6 +406,7 @@ mod tests {
     use alacritty_terminal::vte::ansi::Processor;
 
     use super::super::links::{URL_PATTERN, visible_urls};
+    use super::super::palette::ColorTheme;
     use super::{
         BELL_ALPHA, Bounds, Duration, Listener, RenderOptions, Rgb, bell_flash_alpha,
         bell_last_pulse, build_frame, font, point, px, scrollbar_thumb, size, to_hsla,
@@ -418,6 +421,7 @@ mod tests {
             background_override: None,
             opacity: 1.,
             zebra: false,
+            palette: ColorTheme::default().palette(),
         }
     }
 

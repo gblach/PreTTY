@@ -4,18 +4,17 @@ mod settings;
 mod terminal;
 mod workspace;
 
-use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 use crate::args::{Action, HELP};
-use crate::settings::{ACCENT, Settings};
+use crate::settings::Settings;
 use crate::terminal::{
-    BACKGROUND, Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown,
-    ScrollPageUp, ScrollToBottom, ScrollToTop,
+    Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
+    ScrollToBottom, ScrollToTop,
 };
 use crate::workspace::{
     ActivateTab, CloseTab, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenSettings, PrevTab,
-    Workspace,
+    Workspace, apply_theme,
 };
 
 // Only listed icons are embedded, including the ones gpui-kit's controls use
@@ -37,6 +36,7 @@ gpui_kit::assets::icon_assets!(
         Link,
         Minus,
         Mouse,
+        Palette,
         Plus,
         Search,
         SlidersHorizontal,
@@ -106,26 +106,9 @@ fn main() {
     };
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
-        // gpui-kit's active tab overlaps the bar's bottom border to join the
-        // content below, so it must have the terminal's color to line up.
-        Theme::update(cx, |theme| {
-            theme.colors.tab_active = rgb(BACKGROUND).into();
-            theme.colors.tab_active_foreground = rgb(0xffffff).into();
-            theme.colors.tab_foreground = rgb(0x808080).into();
-            // The window root paints this color under everything; the terminal
-            // paints its own background, with the configured opacity.
-            theme.colors.background = transparent_black();
-            // The lime of the app icon marks what is on: switches, the slider, chosen buttons.
-            theme.colors.primary = rgb(ACCENT).into();
-            theme.colors.primary_hover = rgb(ACCENT).into();
-            theme.colors.primary_active = rgb(ACCENT).into();
-            theme.colors.primary_foreground = rgb(0x23262c).into();
-            theme.colors.slider_bar = rgb(ACCENT).into();
-            // Dims the terminal behind a dialog so the dialog stands out.
-            theme.colors.overlay = hsla(0., 0., 0., 0.6);
-        });
         cx.set_global(Settings::load(cx));
+        apply_theme(cx);
+        cx.observe_global::<Settings>(apply_theme).detach();
         bind_keys(cx);
 
         let options = WindowOptions {

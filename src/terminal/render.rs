@@ -10,10 +10,7 @@ use super::frame::{
     scrollbar_thumb,
 };
 use super::links::{Target, visible_paths, visible_urls};
-use super::palette::{
-    BACKGROUND, CONTAINER_BACKGROUND, FOREGROUND, ROOT_BACKGROUND, SSH_BACKGROUND, WARNING,
-    rgb_from_u32, to_hsla,
-};
+use super::palette::{rgb_from_u32, to_hsla};
 use crate::session::{self, SessionKind};
 use crate::settings::Settings;
 
@@ -37,17 +34,19 @@ impl Render for TerminalView {
         let zebra = settings.background.zebra;
         let bright_bold = settings.font.bright_bold;
         let link_settings = settings.links.clone();
+        let palette = settings.palette(window.appearance());
+        let foreground = rgb_from_u32(palette.foreground);
         let background_override = match self.session {
             SessionKind::Local => None,
-            SessionKind::Container => Some(rgb_from_u32(CONTAINER_BACKGROUND)),
-            SessionKind::Root => Some(rgb_from_u32(ROOT_BACKGROUND)),
-            SessionKind::Ssh => Some(rgb_from_u32(SSH_BACKGROUND)),
+            SessionKind::Container => Some(palette.container_background()),
+            SessionKind::Root => Some(palette.root_background()),
+            SessionKind::Ssh => Some(palette.ssh_background()),
         };
         // A program may have changed the default background (OSC 11).
         let program_background = self.term.lock().colors()[NamedColor::Background as usize];
         let background = background_override
             .or(program_background)
-            .unwrap_or(rgb_from_u32(BACKGROUND));
+            .unwrap_or(rgb_from_u32(palette.background));
         let view = cx.entity();
         let paint_view = view.clone();
         let term = self.term.clone();
@@ -89,9 +88,9 @@ impl Render for TerminalView {
             (None, None) => None,
         };
         let bar_color = if self.hover.misleading {
-            rgb_from_u32(WARNING)
+            palette.warning()
         } else {
-            rgb_from_u32(FOREGROUND)
+            foreground
         };
         let uri_bar = uri.map(|uri| {
             let bar = div()
@@ -125,6 +124,7 @@ impl Render for TerminalView {
             background_override,
             opacity,
             zebra,
+            palette,
         };
 
         div()
@@ -177,13 +177,12 @@ impl Render for TerminalView {
                         drop(term);
                         paint_frame(frame, grid, cell, font_size, focused, window, cx);
                         if let Some(thumb) = thumb {
-                            window.paint_quad(fill(
-                                thumb,
-                                to_hsla(rgb_from_u32(FOREGROUND)).alpha(0.4),
-                            ));
+                            window.paint_quad(fill(thumb, to_hsla(foreground).alpha(0.4)));
                         }
                         if let Some(alpha) = flash {
-                            window.paint_quad(fill(bounds, hsla(0., 0., 1., alpha)));
+                            // White barely shows on a light background, so flash black there.
+                            let lightness = if palette.light { 0. } else { 1. };
+                            window.paint_quad(fill(bounds, hsla(0., 0., lightness, alpha)));
                         }
                         let move_view = paint_view.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {

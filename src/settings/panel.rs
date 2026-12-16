@@ -15,17 +15,71 @@ use gpui_kit::*;
 
 use super::about;
 use super::{
-    CursorShape, MAX_COLUMNS, MAX_FONT_SIZE, MAX_OPACITY, MAX_ROWS, MIN_COLUMNS, MIN_FONT_SIZE,
-    MIN_OPACITY, MIN_ROWS, Settings,
+    Appearance, CursorShape, MAX_COLUMNS, MAX_FONT_SIZE, MAX_OPACITY, MAX_ROWS, MIN_COLUMNS,
+    MIN_FONT_SIZE, MIN_OPACITY, MIN_ROWS, Settings,
 };
+use crate::terminal::ColorTheme;
 
 /// The lime of the app icon's prompt.
 pub const ACCENT: u32 = 0xcbd96e;
-/// The app icon's background gradient.
-const SLATE_TOP: u32 = 0x393d46;
-const SLATE_BOTTOM: u32 = 0x2a2d34;
-pub const SURFACE: u32 = 0x26292f;
-const CARD: u32 = 0x2e3138;
+
+/// Colors of the settings dialog, one set for the light and one for the dark mode.
+pub struct Chrome {
+    sidebar_top: u32,
+    sidebar_bottom: u32,
+    pub surface: u32,
+    card: u32,
+    nav_text: u32,
+    group_label: u32,
+    title: u32,
+    /// The lime is too pale to read as text on a light surface, so light mode uses an olive.
+    accent: u32,
+    /// Marks the chosen theme card; a stronger lime on light surfaces.
+    ring: u32,
+    /// Lightness of the thin lines and hover shades: white on dark, black on light.
+    ink: f32,
+}
+
+impl Chrome {
+    pub fn line(&self, alpha: f32) -> Hsla {
+        hsla(0., 0., self.ink, alpha)
+    }
+}
+
+const DARK_CHROME: Chrome = Chrome {
+    // The app icon's background gradient.
+    sidebar_top: 0x393d46,
+    sidebar_bottom: 0x2a2d34,
+    surface: 0x26292f,
+    card: 0x2e3138,
+    nav_text: 0xc9ccd2,
+    group_label: 0x7d828b,
+    title: 0xffffff,
+    accent: ACCENT,
+    ring: ACCENT,
+    ink: 1.,
+};
+
+const LIGHT_CHROME: Chrome = Chrome {
+    sidebar_top: 0xf1f2f4,
+    sidebar_bottom: 0xe6e8eb,
+    surface: 0xfafafb,
+    card: 0xffffff,
+    nav_text: 0x3a3f47,
+    group_label: 0x6b7078,
+    title: 0x1d2025,
+    accent: 0x5f6e12,
+    ring: 0xa4bb1f,
+    ink: 0.,
+};
+
+pub fn chrome(cx: &App) -> &'static Chrome {
+    if cx.theme().is_dark() {
+        &DARK_CHROME
+    } else {
+        &LIGHT_CHROME
+    }
+}
 
 type FontList = SearchableVec<SharedString>;
 
@@ -34,6 +88,7 @@ enum Page {
     Font,
     Cursor,
     Window,
+    Theme,
     Background,
     Links,
     Shortcuts,
@@ -42,10 +97,11 @@ enum Page {
 }
 
 impl Page {
-    const SETTINGS: [Self; 5] = [
+    const SETTINGS: [Self; 6] = [
         Self::Font,
         Self::Cursor,
         Self::Window,
+        Self::Theme,
         Self::Background,
         Self::Links,
     ];
@@ -56,6 +112,7 @@ impl Page {
             Self::Font => "Font",
             Self::Cursor => "Cursor",
             Self::Window => "Window",
+            Self::Theme => "Theme",
             Self::Background => "Background",
             Self::Links => "Links",
             Self::Shortcuts => "Keyboard shortcuts",
@@ -76,6 +133,7 @@ impl Page {
             Self::Font => "How text looks in the terminal",
             Self::Cursor => "Shape and blinking of the text cursor",
             Self::Window => "Size and frame of the window",
+            Self::Theme => "One dark and one light theme for the terminal",
             Self::Background => "Opacity, stripes and the bell",
             Self::Links => "Which text opens with Ctrl+click",
             Self::Shortcuts => "Keys for tabs, the clipboard and scrolling",
@@ -89,6 +147,7 @@ impl Page {
             Self::Font => IconName::Type,
             Self::Cursor => IconName::TextCursor,
             Self::Window => IconName::AppWindow,
+            Self::Theme => IconName::Palette,
             Self::Background => IconName::Wallpaper,
             Self::Links => IconName::Link,
             Self::Shortcuts => IconName::Keyboard,
@@ -293,28 +352,87 @@ fn row(title: &'static str, description: &'static str, control: impl IntoElement
 }
 
 /// Rows on one rounded surface, split by thin lines.
-pub(super) fn card(rows: impl IntoIterator<Item = Div>) -> Div {
+pub(super) fn card(rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+    let chrome = chrome(cx);
     v_flex()
         .px_4()
         .rounded(px(10.))
         .border_1()
-        .border_color(hsla(0., 0., 1., 0.06))
-        .bg(rgb(CARD))
+        .border_color(chrome.line(0.06))
+        .bg(rgb(chrome.card))
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             row.when(index > 0, |row| {
-                row.border_t_1().border_color(hsla(0., 0., 1., 0.08))
+                row.border_t_1().border_color(chrome.line(0.08))
             })
         }))
+}
+
+/// A clickable preview: the theme's name in its own colors over its 8 normal and 8 bright colors.
+/// The selection ring sits outside the card with a gap, so it only touches the dialog surface
+/// and stays visible whether the card itself is light or dark.
+fn theme_card(theme: ColorTheme, selected: bool, cx: &App) -> Stateful<Div> {
+    let chrome = chrome(cx);
+    let palette = theme.palette();
+    let swatches = |colors: &[u32]| {
+        h_flex().gap(px(2.)).children(
+            colors
+                .iter()
+                .map(|&color| div().size(px(14.)).rounded(px(3.)).bg(rgb(color))),
+        )
+    };
+    let ink = if palette.light { 0. } else { 1. };
+    let card = v_flex()
+        .w(px(146.))
+        .gap_2()
+        .p(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(hsla(0., 0., ink, 0.12))
+        .bg(rgb(palette.background))
+        .child(
+            div()
+                .text_sm()
+                .font_medium()
+                .text_color(rgb(palette.foreground))
+                .child(theme.label()),
+        )
+        .child(swatches(&palette.ansi[..8]))
+        .child(swatches(&palette.ansi[8..]));
+    div()
+        .id(theme.label())
+        .p(px(2.))
+        .rounded(px(11.))
+        .border_2()
+        .cursor_pointer()
+        .map(|ring| {
+            if selected {
+                ring.border_color(rgb(chrome.ring))
+            } else {
+                ring.border_color(transparent_black())
+                    .hover(|style| style.border_color(chrome.line(0.25)))
+            }
+        })
+        .child(card)
+        .on_click(move |_, _, cx| {
+            Settings::update(cx, |settings| {
+                if theme.palette().light {
+                    settings.theme.light = theme;
+                } else {
+                    settings.theme.dark = theme;
+                }
+            });
+        })
 }
 
 impl SettingsPanel {
     fn nav_item(&self, page: Page, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = page == self.page;
-        let accent: Hsla = rgb(ACCENT).into();
+        let chrome = chrome(cx);
+        let accent: Hsla = rgb(chrome.accent).into();
         let color = if selected {
             accent
         } else {
-            rgb(0xc9ccd2).into()
+            rgb(chrome.nav_text).into()
         };
         h_flex()
             .id(page.label())
@@ -339,7 +457,7 @@ impl SettingsPanel {
                             .bg(accent),
                     )
                 } else {
-                    item.hover(|style| style.bg(hsla(0., 0., 1., 0.06)))
+                    item.hover(|style| style.bg(chrome.line(0.06)))
                 }
             })
             .child(Icon::new(page.icon()).size_4().text_color(color))
@@ -351,6 +469,7 @@ impl SettingsPanel {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let chrome = chrome(cx);
         let group = |label: &'static str| {
             div()
                 .px_3()
@@ -358,7 +477,7 @@ impl SettingsPanel {
                 .pb_1()
                 .text_xs()
                 .font_bold()
-                .text_color(rgb(0x7d828b))
+                .text_color(rgb(chrome.group_label))
                 .child(label)
         };
         let header = h_flex().gap_3().px_2().child(about::icon(px(40.))).child(
@@ -367,7 +486,7 @@ impl SettingsPanel {
                     div()
                         .text_lg()
                         .font_bold()
-                        .text_color(white())
+                        .text_color(rgb(chrome.title))
                         .child("PreTTY"),
                 )
                 .child(
@@ -388,11 +507,11 @@ impl SettingsPanel {
             // corners to match the surface.
             .rounded_l(px(11.))
             .border_r_1()
-            .border_color(hsla(0., 0., 1., 0.07))
+            .border_color(chrome.line(0.07))
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(rgb(SLATE_TOP), 0.),
-                linear_color_stop(rgb(SLATE_BOTTOM), 1.),
+                linear_color_stop(rgb(chrome.sidebar_top), 0.),
+                linear_color_stop(rgb(chrome.sidebar_bottom), 1.),
             ))
             .child(header)
             .child(group("SETTINGS"))
@@ -411,16 +530,19 @@ impl SettingsPanel {
             .on_click(|checked, _, cx| {
                 Settings::update(cx, |settings| settings.font.bright_bold = *checked);
             });
-        card([
-            row("Family", "Installed monospace fonts", font_family, cx),
-            row("Size", "Text size in pixels", font_size, cx),
-            row(
-                "Bright bold",
-                "Draw bold text in brighter colors",
-                bright_bold,
-                cx,
-            ),
-        ])
+        card(
+            [
+                row("Family", "Installed monospace fonts", font_family, cx),
+                row("Size", "Text size in pixels", font_size, cx),
+                row(
+                    "Bright bold",
+                    "Draw bold text in brighter colors",
+                    bright_bold,
+                    cx,
+                ),
+            ],
+            cx,
+        )
     }
 
     fn render_cursor(&self, cx: &App) -> Div {
@@ -450,15 +572,18 @@ impl SettingsPanel {
             .on_click(|checked, _, cx| {
                 Settings::update(cx, |settings| settings.cursor.blink = *checked);
             });
-        card([
-            row(
-                "Shape",
-                "Programs like vim can still change it",
-                cursor_shape,
-                cx,
-            ),
-            row("Blinking", "Blink the cursor while idle", cursor_blink, cx),
-        ])
+        card(
+            [
+                row(
+                    "Shape",
+                    "Programs like vim can still change it",
+                    cursor_shape,
+                    cx,
+                ),
+                row("Blinking", "Blink the cursor while idle", cursor_blink, cx),
+            ],
+            cx,
+        )
     }
 
     fn render_window(&self, cx: &App) -> Div {
@@ -492,16 +617,74 @@ impl SettingsPanel {
                     window.zoom_window();
                 }
             });
-        card([
-            row("Size", "Columns × rows of the terminal", window_size, cx),
-            row("Maximized", "Open the window maximized", maximized, cx),
-            row(
-                "Title bar",
-                "When hidden, drag a tab to move the window",
-                titlebar,
+        card(
+            [
+                row("Size", "Columns × rows of the terminal", window_size, cx),
+                row("Maximized", "Open the window maximized", maximized, cx),
+                row(
+                    "Title bar",
+                    "When hidden, drag a tab to move the window",
+                    titlebar,
+                    cx,
+                ),
+            ],
+            cx,
+        )
+    }
+
+    fn render_theme(&self, cx: &App) -> Div {
+        let chosen = &cx.global::<Settings>().theme;
+        let appearance = ButtonGroup::new("appearance")
+            .small()
+            .children(Appearance::ALL.map(|appearance| {
+                let button = Button::new(appearance.label())
+                    .label(appearance.label())
+                    .cursor_pointer();
+                if appearance == chosen.appearance {
+                    button.primary().selected(true)
+                } else {
+                    button.outline()
+                }
+            }))
+            .on_click(|clicked, _, cx| {
+                if let Some(&index) = clicked.first() {
+                    Settings::update(cx, |settings| {
+                        settings.theme.appearance = Appearance::ALL[index]
+                    });
+                }
+            });
+        let group = |label: &'static str, light: bool, chosen: ColorTheme| {
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_bold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    h_flex().flex_wrap().gap_3().children(
+                        ColorTheme::ALL
+                            .into_iter()
+                            .filter(|theme| theme.palette().light == light)
+                            .map(|theme| theme_card(theme, theme == chosen, cx)),
+                    ),
+                )
+        };
+        v_flex()
+            .gap_5()
+            .child(card(
+                [row(
+                    "Mode",
+                    "Auto follows the desktop's light or dark style",
+                    appearance,
+                    cx,
+                )],
                 cx,
-            ),
-        ])
+            ))
+            .child(group("DARK", false, chosen.dark))
+            .child(group("LIGHT", true, chosen.light))
     }
 
     fn render_background(&self, cx: &App) -> Div {
@@ -533,26 +716,29 @@ impl SettingsPanel {
             .on_click(|checked, _, cx| {
                 Settings::update(cx, |settings| settings.background.visual_bell = *checked);
             });
-        card([
-            row(
-                "Opacity",
-                "Terminal background; 100% is opaque",
-                opacity,
-                cx,
-            ),
-            row(
-                "Zebra stripes",
-                "Shade every other row for easier reading",
-                zebra,
-                cx,
-            ),
-            row(
-                "Visual bell",
-                "Flash the terminal and mark background tabs",
-                bell,
-                cx,
-            ),
-        ])
+        card(
+            [
+                row(
+                    "Opacity",
+                    "Terminal background; 100% is opaque",
+                    opacity,
+                    cx,
+                ),
+                row(
+                    "Zebra stripes",
+                    "Shade every other row for easier reading",
+                    zebra,
+                    cx,
+                ),
+                row(
+                    "Visual bell",
+                    "Flash the terminal and mark background tabs",
+                    bell,
+                    cx,
+                ),
+            ],
+            cx,
+        )
     }
 
     fn render_links(&self, cx: &App) -> Div {
@@ -575,21 +761,24 @@ impl SettingsPanel {
             .on_click(|checked, _, cx| {
                 Settings::update(cx, |settings| settings.links.osc8 = *checked);
             });
-        card([
-            row("URLs", "Text like https://, ftp:// or mailto:", urls, cx),
-            row(
-                "File paths",
-                "Paths to files that exist, like ~/notes.txt or ./src",
-                paths,
-                cx,
-            ),
-            row(
-                "OSC 8 links",
-                "Links that programs print, e.g. ls --hyperlink",
-                osc8,
-                cx,
-            ),
-        ])
+        card(
+            [
+                row("URLs", "Text like https://, ftp:// or mailto:", urls, cx),
+                row(
+                    "File paths",
+                    "Paths to files that exist, like ~/notes.txt or ./src",
+                    paths,
+                    cx,
+                ),
+                row(
+                    "OSC 8 links",
+                    "Links that programs print, e.g. ls --hyperlink",
+                    osc8,
+                    cx,
+                ),
+            ],
+            cx,
+        )
     }
 }
 
@@ -599,6 +788,7 @@ impl Render for SettingsPanel {
             Page::Font => self.render_font(cx),
             Page::Cursor => self.render_cursor(cx),
             Page::Window => self.render_window(cx),
+            Page::Theme => self.render_theme(cx),
             Page::Background => self.render_background(cx),
             Page::Links => self.render_links(cx),
             Page::Shortcuts => about::render_shortcuts(window, cx),
@@ -623,7 +813,7 @@ impl Render for SettingsPanel {
                             .px_8()
                             .text_2xl()
                             .font_bold()
-                            .text_color(white())
+                            .text_color(rgb(chrome(cx).title))
                             .child(self.page.title()),
                     )
                     .child(
