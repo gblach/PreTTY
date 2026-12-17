@@ -204,6 +204,11 @@ impl TerminalView {
         session::working_directory(self.shell_pid)
     }
 
+    /// A command runs in the foreground, so closing would stop it.
+    pub fn busy(&self) -> bool {
+        !session::shell_in_foreground(&self.pty, self.shell_pid)
+    }
+
     /// Columns, lines and the pixel size of one cell, as of the last layout.
     pub fn grid(&self) -> (usize, usize, Size<Pixels>) {
         (self.columns, self.lines, self.cell)

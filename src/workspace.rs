@@ -1,4 +1,6 @@
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants};
+use gpui_kit::component::button::{
+    Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants,
+};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable, Theme, ThemeMode, TitleBar, WindowExt, h_flex, v_flex,
@@ -8,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::args::Launch;
 use crate::settings::{ACCENT, Settings, SettingsPanel, chrome};
@@ -73,6 +76,9 @@ pub struct Workspace {
     /// Set while the window is briefly unmaximized after the title bar was
     /// toggled; maximizing again makes the compositor send the new size.
     remaximize: bool,
+    /// The question before closing the window is open; the compositor can ask again meanwhile,
+    /// e.g. on a second Alt+F4.
+    window_close_asked: bool,
     _settings: Subscription,
     _bounds: Subscription,
     _appearance: Subscription,
@@ -114,6 +120,37 @@ pub fn apply_theme(cx: &mut App) {
     });
 }
 
+/// Asks before running `close`; Cancel or Esc keeps everything open. `dismissed` runs however
+/// the dialog closes.
+fn confirm_close(
+    title: &'static str,
+    description: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    dismissed: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let close = Rc::new(close);
+    let dismissed = Rc::new(dismissed);
+    window.open_alert_dialog(cx, move |dialog, _, cx| {
+        let close = close.clone();
+        let dismissed = dismissed.clone();
+        // Like the settings dialog, it needs an opaque surface over the see-through theme.
+        dialog
+            .bg(rgb(chrome(cx).surface))
+            .confirm()
+            .title(title)
+            .description(description.clone())
+            .ok_text("Close")
+            .ok_variant(ButtonVariant::Danger)
+            .on_ok(move |_, window, cx| {
+                close(window, cx);
+                true
+            })
+            .on_close(move |_, window, cx| dismissed(window, cx))
+    });
+}
+
 impl Workspace {
     pub fn new(launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.observe_global_in::<Settings>(window, |this, window, cx| {
@@ -146,6 +183,12 @@ impl Workspace {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| apply_theme(cx));
+        let workspace = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            workspace
+                .update(cx, |this, cx| this.request_close_window(window, cx))
+                .unwrap_or(true)
+        });
         let mut this = Self {
             tabs: Vec::new(),
             active: 0,
@@ -155,6 +198,7 @@ impl Workspace {
             window_decorations: cx.global::<Settings>().window_decorations(),
             drag_start: None,
             remaximize: false,
+            window_close_asked: false,
             _settings: settings,
             _bounds: bounds,
             _appearance: appearance,
@@ -215,6 +259,65 @@ impl Workspace {
         if let Some(index) = self.tabs.iter().position(|tab| &tab.view == view) {
             self.close_tab(index, window, cx);
         }
+    }
+
+    fn request_close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if !tab.view.read(cx).busy() {
+            self.close_tab(index, window, cx);
+            return;
+        }
+        // The index may point at another tab once the dialog closes, after tabs were moved.
+        let view = tab.view.downgrade();
+        let workspace = cx.weak_entity();
+        let description = "A command is still running in this tab. Closing it stops the command.";
+        confirm_close(
+            "Close tab?",
+            description.into(),
+            window,
+            cx,
+            move |window, cx| {
+                if let Some(view) = view.upgrade() {
+                    let _ = workspace.update(cx, |this, cx| this.close_view(&view, window, cx));
+                }
+            },
+            |_, _| {},
+        );
+    }
+
+    /// Returns whether the window may close now; otherwise it asks first and closes on OK.
+    fn request_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let busy = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.view.read(cx).busy())
+            .count();
+        let description = match busy {
+            0 => return true,
+            _ if self.window_close_asked => return false,
+            1 if self.tabs.len() == 1 => {
+                "A command is still running. Closing the window stops it.".into()
+            }
+            1 => "A command is still running in 1 tab. Closing the window stops it.".into(),
+            _ => {
+                format!("Commands are still running in {busy} tabs. Closing the window stops them.")
+            }
+        };
+        let workspace = cx.weak_entity();
+        confirm_close(
+            "Close window?",
+            description.into(),
+            window,
+            cx,
+            |window, _| window.remove_window(),
+            move |_, cx| {
+                let _ = workspace.update(cx, |this, _| this.window_close_asked = false);
+            },
+        );
+        self.window_close_asked = true;
+        false
     }
 
     fn mark_bell(&mut self, view: &Entity<TerminalView>, cx: &mut Context<Self>) {
@@ -335,7 +438,7 @@ impl Workspace {
                 .icon(IconName::Close)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.close_tab(index, window, cx);
+                    this.request_close_tab(index, window, cx);
                 }));
             let title = tab.view.read(cx).title();
             let dragged = DraggedTab {
@@ -352,7 +455,9 @@ impl Workspace {
                 .suffix(close)
                 .on_mouse_up(
                     MouseButton::Middle,
-                    cx.listener(move |this, _, window, cx| this.close_tab(index, window, cx)),
+                    cx.listener(move |this, _, window, cx| {
+                        this.request_close_tab(index, window, cx)
+                    }),
                 )
                 .on_drag(dragged, |dragged, _, _, cx| {
                     cx.stop_propagation();
@@ -447,11 +552,9 @@ impl Workspace {
         v_flex()
             .size_full()
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| {
-                    this.close_tab(this.active, window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.request_close_tab(this.active, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle(-1, window, cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| {
@@ -491,6 +594,11 @@ impl Render for Workspace {
         let title_bar = (cx.global::<Settings>().window.titlebar && client_decorated).then(|| {
             TitleBar::new()
                 .bg(cx.theme().tab_bar)
+                .on_close_window(cx.listener(|this, _, window, cx| {
+                    if this.request_close_window(window, cx) {
+                        window.remove_window();
+                    }
+                }))
                 .child(div().text_sm().child(window_title))
         });
         // Draws resizable edges and a shadow only while the window uses
