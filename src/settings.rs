@@ -9,6 +9,7 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
 use crate::terminal::{ColorTheme, Palette, cell_size};
+use crate::workspace::notify_error;
 
 mod about;
 mod panel;
@@ -215,16 +216,27 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// A missing file is not an error: it only means no setting was changed yet.
+fn read_settings(path: &Path) -> Result<Settings, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    toml::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
 impl Settings {
-    pub fn load(cx: &App) -> Self {
-        let mut settings: Settings = config_path()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| {
-                toml::from_str(&text)
-                    .inspect_err(|err| eprintln!("invalid settings file: {err}"))
-                    .ok()
-            })
-            .unwrap_or_default();
+    /// Falls back to the defaults when the file cannot be read, and returns the reason too.
+    pub fn load(cx: &App) -> (Self, Option<String>) {
+        let (mut settings, error) = match config_path().map(|path| read_settings(&path)) {
+            Some(Err(err)) => {
+                eprintln!("failed to load settings from {err}");
+                (Settings::default(), Some(err))
+            }
+            Some(Ok(settings)) => (settings, None),
+            None => (Settings::default(), None),
+        };
         let font = &mut settings.font;
         if font.family.is_empty() {
             font.family = cx.theme().mono_font_family.to_string();
@@ -237,10 +249,10 @@ impl Settings {
         background.opacity = background
             .opacity
             .clamp(MIN_OPACITY as u8, MAX_OPACITY as u8);
-        settings
+        (settings, error)
     }
 
-    fn save(&self) {
+    fn save(&self, cx: &mut App) {
         let Some(path) = config_path() else {
             return;
         };
@@ -248,14 +260,16 @@ impl Settings {
             .map_err(|err| err.to_string())
             .and_then(|text| write_atomic(&path, &text).map_err(|err| err.to_string()));
         if let Err(err) = result {
-            eprintln!("failed to save settings to {}: {err}", path.display());
+            let message = format!("{}: {err}", path.display());
+            eprintln!("failed to save settings to {message}");
+            notify_error(cx, "Could not save the settings", message);
         }
     }
 
     fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
-        cx.update_global::<Settings, _>(|settings, _| {
+        cx.update_global::<Settings, _>(|settings, cx| {
             f(settings);
-            settings.save();
+            settings.save(cx);
         });
     }
 

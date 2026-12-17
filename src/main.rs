@@ -14,7 +14,7 @@ use crate::terminal::{
 };
 use crate::workspace::{
     ActivateTab, CloseTab, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenSettings, PrevTab,
-    Workspace, apply_theme,
+    Workspace, apply_theme, notify_error,
 };
 
 // Only listed icons are embedded, including the ones gpui-kit's controls use
@@ -106,7 +106,8 @@ fn main() {
     };
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Settings::load(cx));
+        let (settings, load_error) = Settings::load(cx);
+        cx.set_global(settings);
         apply_theme(cx);
         cx.observe_global::<Settings>(apply_theme).detach();
         bind_keys(cx);
@@ -126,8 +127,12 @@ fn main() {
         let window = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Workspace::new(launch, window, cx))
         });
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             window.await.expect("failed to open window");
+            if let Some(err) = load_error {
+                let message = format!("{err}\nThe default settings are used instead.");
+                cx.update(|cx| notify_error(cx, "Could not load the settings", message));
+            }
         })
         .detach();
         cx.activate(true);

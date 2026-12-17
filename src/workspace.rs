@@ -1,6 +1,7 @@
 use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants,
 };
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable, Theme, ThemeMode, TitleBar, WindowExt, h_flex, v_flex,
@@ -117,6 +118,26 @@ pub fn apply_theme(cx: &mut App) {
         // The backdrop behind the settings dialog stays, so a click outside still closes it, but
         // it no longer darkens the terminal.
         theme.colors.overlay = transparent_black();
+    });
+}
+
+/// Marks error toasts, so a new one replaces an older one with the same title.
+struct ErrorNote;
+
+/// Shows an error toast that stays until closed. It is pushed once the current update is over,
+/// because callers such as settings changes may run inside an update of the window.
+pub fn notify_error(cx: &mut App, title: &'static str, message: String) {
+    cx.defer(move |cx| {
+        for window in cx.windows() {
+            let message = message.clone();
+            let _ = window.update(cx, |_, window, cx| {
+                let note = Notification::error(message)
+                    .title(title)
+                    .id1::<ErrorNote>(title)
+                    .autohide(false);
+                window.push_notification(note, cx);
+            });
+        }
     });
 }
 
@@ -333,6 +354,21 @@ impl Workspace {
         }
     }
 
+    /// Without a first tab the window has nothing to show, so it explains why and then exits
+    /// with a failing status. The window root that shows dialogs exists only after `new`.
+    fn fail_start(message: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, move |_, window, cx| {
+            window.open_alert_dialog(cx, move |dialog, _, cx| {
+                dialog
+                    .bg(rgb(chrome(cx).surface))
+                    .title("Could not start the terminal")
+                    .description(message.clone())
+                    .ok_text("Quit")
+                    .on_close(|_, _, _| std::process::exit(1))
+            });
+        });
+    }
+
     /// An empty `command` runs the user's shell.
     fn open_tab(
         &mut self,
@@ -347,10 +383,11 @@ impl Workspace {
             Ok(shell) => cx.new(|cx| TerminalView::new(shell, window, cx)),
             Err(err) => {
                 eprintln!("failed to start {name}: {err}");
-                // Without a first tab the window would stay empty, so give up with
-                // a failing exit status instead.
+                let message = format!("{name}: {err}");
                 if self.tabs.is_empty() {
-                    std::process::exit(1);
+                    Self::fail_start(message, window, cx);
+                } else {
+                    notify_error(cx, "Could not open a tab", message);
                 }
                 return;
             }
