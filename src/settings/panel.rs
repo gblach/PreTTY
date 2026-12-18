@@ -224,6 +224,7 @@ fn number_input(
 }
 
 pub struct SettingsPanel {
+    focus_handle: FocusHandle,
     page: Page,
     font_family: Entity<SelectState<FontList>>,
     font_size: Entity<InputState>,
@@ -318,6 +319,7 @@ impl SettingsPanel {
         ];
 
         Self {
+            focus_handle: cx.focus_handle(),
             page: Page::Font,
             font_family,
             font_size,
@@ -782,6 +784,12 @@ impl SettingsPanel {
     }
 }
 
+impl Focusable for SettingsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for SettingsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
@@ -799,6 +807,7 @@ impl Render for SettingsPanel {
         let height = (window.viewport_size().height * 0.85).min(px(820.));
 
         h_flex()
+            .track_focus(&self.focus_handle)
             .h(height)
             .items_start()
             .child(self.render_sidebar(cx))

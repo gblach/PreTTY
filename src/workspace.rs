@@ -448,6 +448,7 @@ impl Workspace {
         let panel = cx.new(|cx| SettingsPanel::new(window, cx));
         // The theme background is transparent so the window can be see-through;
         // the dialog needs an opaque surface of its own.
+        let focus = panel.focus_handle(cx);
         window.open_dialog(cx, move |dialog, _, cx| {
             let chrome = chrome(cx);
             dialog
@@ -458,6 +459,8 @@ impl Workspace {
                 .bg(rgb(chrome.surface))
                 .child(panel.clone())
         });
+        // Otherwise the dialog moves focus to its first control, the font family select.
+        focus.focus(window, cx);
     }
 
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> TabBar {
