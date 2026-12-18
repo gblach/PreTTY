@@ -11,6 +11,7 @@ pub enum SessionKind {
     Container,
 }
 
+const REMOTE_SHELLS: [&str; 3] = ["et", "mosh-client", "ssh"];
 const ENGINE_SUBCOMMANDS: &[&str] = &["attach", "exec", "run", "start"];
 const KUBERNETES_SUBCOMMANDS: &[&str] = &["attach", "debug", "exec", "run"];
 const LXC_SUBCOMMANDS: &[&str] = &["console", "exec", "shell"];
@@ -102,9 +103,13 @@ pub fn detect(pty: &File, shell_pid: u32) -> SessionKind {
         if read_proc(pid, "cmdline").is_some_and(|args| is_container_command(comm, &args)) {
             return SessionKind::Container;
         }
-        if comm == "ssh" {
+        // run0 itself does not run as root, and systemd starts its command outside this
+        // process tree, so only its name gives it away.
+        if REMOTE_SHELLS.contains(&comm) {
             session = SessionKind::Ssh;
-        } else if read_proc(pid, "status").and_then(|status| effective_uid(&status)) == Some(0) {
+        } else if comm == "run0"
+            || read_proc(pid, "status").and_then(|status| effective_uid(&status)) == Some(0)
+        {
             session = session.max(SessionKind::Root);
         }
         pending.extend(children(pid));
