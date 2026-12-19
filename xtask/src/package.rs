@@ -174,3 +174,31 @@ pub fn append_files<W: Write>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parent_dirs_lists_every_ancestor_once() {
+        let files = [
+            ("usr/bin/pretty".to_string(), Vec::new(), 0o755),
+            ("usr/share/doc/pretty/README".to_string(), Vec::new(), 0o644),
+            ("top".to_string(), Vec::new(), 0o644),
+        ];
+        let dirs: Vec<&str> = parent_dirs(&files)
+            .into_iter()
+            .map(|dir| dir.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            dirs,
+            [
+                "usr",
+                "usr/bin",
+                "usr/share",
+                "usr/share/doc",
+                "usr/share/doc/pretty"
+            ]
+        );
+    }
+}

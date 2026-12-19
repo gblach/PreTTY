@@ -206,3 +206,78 @@ pub fn setup(root: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_checksum_finds_the_matching_version() {
+        let online = concat!(
+            r#"{"name":"foo","vers":"1.0.0","cksum":"aaa"}"#,
+            "\n",
+            r#"{"name":"foo","vers":"1.1.0","cksum":"bbb"}"#,
+        );
+        assert_eq!(
+            index_checksum(online.as_bytes(), "foo", "1.1.0").as_deref(),
+            Some("bbb")
+        );
+        assert_eq!(index_checksum(online.as_bytes(), "foo", "2.0.0"), None);
+        assert_eq!(index_checksum(online.as_bytes(), "bar", "1.0.0"), None);
+
+        let mut cached = b"\x01\x02header\0".to_vec();
+        cached.extend_from_slice(br#"{"name":"foo","vers":"1.0.0","cksum":"aaa"}"#);
+        cached.push(0);
+        assert_eq!(
+            index_checksum(&cached, "foo", "1.0.0").as_deref(),
+            Some("aaa")
+        );
+    }
+
+    #[test]
+    fn apply_patch_changes_every_file() {
+        let dir = std::env::temp_dir().join(format!("xtask-setup-test-{}", std::process::id()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/a.rs"), "one\ntwo\nthree\n").unwrap();
+        fs::write(dir.join("b.rs"), "alpha\nbeta\n").unwrap();
+        let patch = concat!(
+            "diff -ru a/src/a.rs b/src/a.rs\n",
+            "--- a/src/a.rs\n",
+            "+++ b/src/a.rs\n",
+            "@@ -1,3 +1,3 @@\n",
+            " one\n",
+            "-two\n",
+            "+TWO\n",
+            " three\n",
+            "diff -ru a/b.rs b/b.rs\n",
+            "--- a/b.rs\n",
+            "+++ b/b.rs\n",
+            "@@ -1,2 +1,3 @@\n",
+            " alpha\n",
+            " beta\n",
+            "+gamma\n",
+        );
+        apply_patch(patch, &dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("src/a.rs")).unwrap(),
+            "one\nTWO\nthree\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("b.rs")).unwrap(),
+            "alpha\nbeta\ngamma\n"
+        );
+
+        let without_diff_line = "--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-alpha\n+ALPHA\n";
+        apply_patch(without_diff_line, &dir).unwrap();
+        assert!(
+            fs::read_to_string(dir.join("b.rs"))
+                .unwrap()
+                .starts_with("ALPHA\n")
+        );
+
+        let mismatch = "--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-missing\n+x\n";
+        assert!(apply_patch(mismatch, &dir).is_err());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

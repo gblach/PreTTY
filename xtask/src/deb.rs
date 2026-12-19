@@ -115,3 +115,18 @@ pub fn build(root: &Path, package: &Package) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deb_arch_maps_rust_targets() {
+        assert_eq!(deb_arch("x86_64-unknown-linux-gnu").unwrap(), "amd64");
+        assert_eq!(deb_arch("aarch64-unknown-linux-gnu").unwrap(), "arm64");
+        assert!(deb_arch("riscv64gc-unknown-linux-gnu").is_err());
+        for target in DIST_TARGETS {
+            assert!(deb_arch(target).is_ok());
+        }
+    }
+}
