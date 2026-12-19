@@ -151,4 +151,52 @@ mod tests {
             b"\x1bOP"
         );
     }
+
+    #[test]
+    fn function_keys_with_modifiers() {
+        let none = Modifiers::default();
+        let shift = Modifiers::shift();
+        let ctrl = Modifiers::control();
+        assert_eq!(
+            bytes(keystroke("f1", None, shift), TermMode::NONE),
+            b"\x1b[1;2P"
+        );
+        assert_eq!(
+            bytes(keystroke("f4", None, ctrl), TermMode::NONE),
+            b"\x1b[1;5S"
+        );
+        assert_eq!(
+            bytes(keystroke("f5", None, none), TermMode::NONE),
+            b"\x1b[15~"
+        );
+        assert_eq!(
+            bytes(keystroke("f5", None, shift), TermMode::NONE),
+            b"\x1b[15;2~"
+        );
+        assert_eq!(
+            bytes(keystroke("f12", None, ctrl), TermMode::NONE),
+            b"\x1b[24;5~"
+        );
+        assert_eq!(
+            bytes(keystroke("f1", None, none), TermMode::APP_CURSOR),
+            b"\x1bOP"
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_combinations() {
+        let ctrl_alt = Modifiers {
+            control: true,
+            alt: true,
+            ..Default::default()
+        };
+        let ctrl_alt_bytes = |key| bytes(keystroke(key, None, ctrl_alt), TermMode::NONE);
+        assert_eq!(ctrl_alt_bytes("c"), b"\x1b\x03");
+        assert_eq!(ctrl_alt_bytes("["), b"\x1b\x1b");
+        assert_eq!(ctrl_alt_bytes("space"), b"\x1b\0");
+        assert_eq!(ctrl_alt_bytes("backspace"), b"\x1b\x08");
+        assert_eq!(ctrl_alt_bytes("up"), b"\x1b[1;7A");
+        assert_eq!(ctrl_alt_bytes("delete"), b"\x1b[3;7~");
+        assert_eq!(ctrl_alt_bytes("f2"), b"\x1b[1;7Q");
+    }
 }

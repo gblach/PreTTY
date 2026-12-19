@@ -56,6 +56,20 @@ fn is_container_command(comm: &str, cmdline: &str) -> bool {
             .any(|arg| subcommands.contains(&arg))
 }
 
+/// run0 itself does not run as root, and systemd starts its command outside this process tree,
+/// so only its name gives it away.
+fn process_kind(comm: &str, cmdline: Option<&str>, status: Option<&str>) -> SessionKind {
+    if cmdline.is_some_and(|args| is_container_command(comm, args)) {
+        SessionKind::Container
+    } else if REMOTE_SHELLS.contains(&comm) {
+        SessionKind::Ssh
+    } else if comm == "run0" || status.and_then(effective_uid) == Some(0) {
+        SessionKind::Root
+    } else {
+        SessionKind::Local
+    }
+}
+
 fn children(pid: u32) -> Vec<u32> {
     let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
         return Vec::new();
@@ -99,19 +113,15 @@ pub fn detect(pty: &File, shell_pid: u32) -> SessionKind {
     let mut pending = vec![leader];
     while let Some(pid) = pending.pop() {
         let comm = read_proc(pid, "comm").unwrap_or_default();
-        let comm = comm.trim_end();
-        if read_proc(pid, "cmdline").is_some_and(|args| is_container_command(comm, &args)) {
-            return SessionKind::Container;
+        let kind = process_kind(
+            comm.trim_end(),
+            read_proc(pid, "cmdline").as_deref(),
+            read_proc(pid, "status").as_deref(),
+        );
+        if kind == SessionKind::Container {
+            return kind;
         }
-        // run0 itself does not run as root, and systemd starts its command outside this
-        // process tree, so only its name gives it away.
-        if REMOTE_SHELLS.contains(&comm) {
-            session = SessionKind::Ssh;
-        } else if comm == "run0"
-            || read_proc(pid, "status").and_then(|status| effective_uid(&status)) == Some(0)
-        {
-            session = session.max(SessionKind::Root);
-        }
+        session = session.max(kind);
         pending.extend(children(pid));
     }
     session
@@ -119,7 +129,9 @@ pub fn detect(pty: &File, shell_pid: u32) -> SessionKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_uid, is_container_command, working_directory};
+    use super::{
+        SessionKind, effective_uid, is_container_command, process_kind, working_directory,
+    };
 
     #[test]
     fn detects_container_commands() {
@@ -141,6 +153,38 @@ mod tests {
         ));
         assert!(!is_container_command("podman", "podman\0ps\0"));
         assert!(!is_container_command("bash", "bash\0exec\0"));
+    }
+
+    #[test]
+    fn container_beats_ssh_beats_root() {
+        let root = Some("Uid:\t1000\t0\t0\t0\n");
+        let user = Some("Uid:\t1000\t1000\t1000\t1000\n");
+        assert_eq!(
+            process_kind("bash", Some("bash\0"), user),
+            SessionKind::Local
+        );
+        assert_eq!(
+            process_kind("sudo", Some("sudo\0vim\0"), root),
+            SessionKind::Root
+        );
+        assert_eq!(
+            process_kind("run0", Some("run0\0"), user),
+            SessionKind::Root
+        );
+        assert_eq!(
+            process_kind("ssh", Some("ssh\0host\0"), root),
+            SessionKind::Ssh
+        );
+        assert_eq!(
+            process_kind("podman", Some("podman\0exec\0box\0"), root),
+            SessionKind::Container
+        );
+        assert_eq!(
+            process_kind("systemd-nspawn", None, root),
+            SessionKind::Root
+        );
+        let tree = [SessionKind::Root, SessionKind::Ssh, SessionKind::Root];
+        assert_eq!(tree.into_iter().max(), Some(SessionKind::Ssh));
     }
 
     #[test]

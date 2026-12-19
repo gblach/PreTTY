@@ -409,7 +409,7 @@ mod tests {
     use super::super::palette::ColorTheme;
     use super::{
         BELL_ALPHA, Bounds, Duration, Listener, RenderOptions, Rgb, bell_flash_alpha,
-        bell_last_pulse, build_frame, font, point, px, scrollbar_thumb, size, to_hsla,
+        bell_last_pulse, build_frame, center_grid, font, point, px, scrollbar_thumb, size, to_hsla,
     };
 
     fn plain_options() -> RenderOptions {
@@ -538,5 +538,29 @@ mod tests {
         assert_eq!(middle.origin.y, px(50.));
         let tiny = scrollbar_thumb(track, 1, 100_000, 25).expect("scrolled up");
         assert_eq!(tiny.size.height, px(16.));
+    }
+
+    #[test]
+    fn center_grid_splits_leftover_space_evenly() {
+        let cell = size(px(10.), px(20.));
+        let grid = center_grid(
+            Bounds::new(point(px(5.), px(5.)), size(px(105.), px(50.))),
+            cell,
+        );
+        assert_eq!(grid.origin, point(px(7.5), px(10.)));
+        assert_eq!(grid.size, size(px(100.), px(40.)));
+        let exact = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(40.)));
+        assert_eq!(center_grid(exact, cell), exact);
+    }
+
+    #[test]
+    fn center_grid_keeps_at_least_two_columns_and_one_row() {
+        let cell = size(px(10.), px(20.));
+        let grid = center_grid(
+            Bounds::new(point(px(0.), px(0.)), size(px(5.), px(5.))),
+            cell,
+        );
+        assert_eq!(grid.origin, point(px(0.), px(0.)));
+        assert_eq!(grid.size, size(px(5.), px(5.)));
     }
 }

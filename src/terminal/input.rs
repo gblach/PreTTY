@@ -16,6 +16,16 @@ use crate::settings::Settings;
 
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
+fn paste_payload(text: &str, bracketed: bool) -> String {
+    if bracketed {
+        // Stripping ESC stops pasted text from ending the bracketed paste early, and some
+        // shells treat ^C as a cancel that ends it too.
+        format!("\x1b[200~{}\x1b[201~", text.replace(['\x1b', '\x03'], ""))
+    } else {
+        text.replace("\r\n", "\r").replace('\n', "\r")
+    }
+}
+
 impl TerminalView {
     fn grid_point(&self, position: Point<Pixels>) -> (GridPoint, Side) {
         let x = f32::from(position.x - self.bounds.origin.x).max(0.);
@@ -311,14 +321,7 @@ impl TerminalView {
 
     fn paste_text(&mut self, text: String, cx: &mut Context<Self>) {
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
-        let text = if bracketed {
-            // Stripping ESC stops pasted text from ending the bracketed paste early, and some
-            // shells treat ^C as a cancel that ends it too.
-            format!("\x1b[200~{}\x1b[201~", text.replace(['\x1b', '\x03'], ""))
-        } else {
-            text.replace("\r\n", "\r").replace('\n', "\r")
-        };
-        self.input(text.into_bytes(), cx);
+        self.input(paste_payload(&text, bracketed).into_bytes(), cx);
     }
 
     pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
@@ -359,5 +362,24 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.copy_selection(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paste_payload;
+
+    #[test]
+    fn plain_paste_turns_newlines_into_carriage_returns() {
+        assert_eq!(paste_payload("a\nb\r\nc", false), "a\rb\rc");
+        assert_eq!(paste_payload("\x1b\x03", false), "\x1b\x03");
+    }
+
+    #[test]
+    fn bracketed_paste_strips_escape_and_interrupt() {
+        assert_eq!(
+            paste_payload("a\x1b[201~b\x03c\n", true),
+            "\x1b[200~a[201~bc\n\x1b[201~"
+        );
     }
 }
