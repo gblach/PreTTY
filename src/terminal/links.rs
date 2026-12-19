@@ -29,6 +29,7 @@ pub(super) struct Link {
 pub(super) struct Hover {
     pub(super) link: Option<Link>,
     pub(super) hyperlink: Option<Hyperlink>,
+    pub(super) hyperlink_range: Option<Match>,
     /// The OSC 8 text names another host than the one the link goes to.
     pub(super) misleading: bool,
 }
@@ -112,6 +113,42 @@ pub(super) fn hyperlink_text<T>(term: &Term<T>, point: GridPoint, hyperlink: &Hy
         .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
         .map(|cell| cell.c)
         .collect()
+}
+
+/// Programs may give the same OSC 8 id to every copy of a URL, so the cells of a link are found
+/// by walking from the pointer, not by comparing every cell with it.
+pub(super) fn hyperlink_range<T>(term: &Term<T>, point: GridPoint, hyperlink: &Hyperlink) -> Match {
+    let grid = term.grid();
+    let last = term.last_column();
+    let wraps = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
+    let same = |p: &GridPoint| grid[*p].hyperlink().as_ref() == Some(hyperlink);
+    let prev = |p: GridPoint| {
+        if p.column.0 > 0 {
+            Some(GridPoint::new(p.line, p.column - 1))
+        } else if p.line > term.topmost_line() && wraps(p.line - 1) {
+            Some(GridPoint::new(p.line - 1, last))
+        } else {
+            None
+        }
+    };
+    let next = |p: GridPoint| {
+        if p.column < last {
+            Some(GridPoint::new(p.line, p.column + 1))
+        } else if p.line < term.bottommost_line() && wraps(p.line) {
+            Some(GridPoint::new(p.line + 1, Column(0)))
+        } else {
+            None
+        }
+    };
+    let mut start = point;
+    while let Some(p) = prev(start).filter(same) {
+        start = p;
+    }
+    let mut end = point;
+    while let Some(p) = next(end).filter(same) {
+        end = p;
+    }
+    start..=end
 }
 
 fn host(url: &str) -> &str {
@@ -243,6 +280,33 @@ mod tests {
         let point = GridPoint::new(Line(0), Column(4));
         let hyperlink = term.grid()[point].hyperlink().unwrap();
         assert_eq!(hyperlink_text(&term, point, &hyperlink), "one two");
+    }
+
+    #[test]
+    fn hyperlink_range_stops_at_other_copies_of_the_link() {
+        let link = "\x1b]8;id=1;https://x.org\x1b\\one\x1b]8;;\x1b\\";
+        let term = term(&format!("{link} {link}"));
+        let point = GridPoint::new(Line(0), Column(5));
+        let hyperlink = term.grid()[point].hyperlink().unwrap();
+        assert_eq!(
+            hyperlink_range(&term, point, &hyperlink),
+            GridPoint::new(Line(0), Column(4))..=GridPoint::new(Line(0), Column(6))
+        );
+    }
+
+    #[test]
+    fn hyperlink_range_follows_wrapped_lines() {
+        let text = format!(
+            "{}\x1b]8;;https://x.org\x1b\\one\x1b]8;;\x1b\\",
+            " ".repeat(78)
+        );
+        let term = term(&text);
+        let point = GridPoint::new(Line(1), Column(0));
+        let hyperlink = term.grid()[point].hyperlink().unwrap();
+        assert_eq!(
+            hyperlink_range(&term, point, &hyperlink),
+            GridPoint::new(Line(0), Column(78))..=GridPoint::new(Line(1), Column(0))
+        );
     }
 
     #[test]

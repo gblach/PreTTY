@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use alacritty_terminal::grid::Indexed;
 use alacritty_terminal::term::Term;
-use alacritty_terminal::term::cell::{Flags, Hyperlink};
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::search::Match;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use gpui_kit::*;
@@ -151,7 +151,6 @@ pub(super) struct RenderOptions {
 pub(super) fn build_frame(
     term: &Term<Listener>,
     hovered_link: Option<&Match>,
-    hovered_hyperlink: Option<&Hyperlink>,
     options: &RenderOptions,
 ) -> Frame {
     let &RenderOptions {
@@ -250,8 +249,7 @@ pub(super) fn build_frame(
             .map_or(fg, |color| to_hsla(resolve_cell(color)));
         // Links are underlined only on hover, so e.g. `ls --hyperlink` output does not turn
         // into a wall of underlines.
-        let link = hovered_link.is_some_and(|link| link.contains(&point))
-            || hovered_hyperlink.is_some_and(|hovered| cell.hyperlink().as_ref() == Some(hovered));
+        let link = hovered_link.is_some_and(|link| link.contains(&point));
         let underline =
             (link || flags.intersects(Flags::ALL_UNDERLINES)).then_some(UnderlineStyle {
                 thickness: px(1.),
@@ -405,7 +403,7 @@ mod tests {
     use alacritty_terminal::term::{Config, Term};
     use alacritty_terminal::vte::ansi::Processor;
 
-    use super::super::links::{URL_PATTERN, visible_urls};
+    use super::super::links::{URL_PATTERN, hyperlink_range, visible_urls};
     use super::super::palette::ColorTheme;
     use super::{
         BELL_ALPHA, Bounds, Duration, Listener, RenderOptions, Rgb, bell_flash_alpha,
@@ -452,7 +450,7 @@ mod tests {
         let text = "e\u{301}x \u{2764}\u{fe0f} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}!";
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
             .advance(&mut term, text.as_bytes());
-        let frame = build_frame(&term, None, None, &plain_options());
+        let frame = build_frame(&term, None, &plain_options());
         let text: String = frame
             .chunks
             .iter()
@@ -475,20 +473,22 @@ mod tests {
             Listener(futures::channel::mpsc::unbounded().0),
         );
         let text = concat!(
-            "a \x1b]8;;https://x.org\x1b\\one\x1b]8;;\x1b\\ ",
-            "\x1b]8;;file:///y\x1b\\two\x1b]8;;\x1b\\ https://z.org",
+            "a \x1b]8;id=1;https://x.org\x1b\\one\x1b]8;;\x1b\\ ",
+            "\x1b]8;;file:///y\x1b\\two\x1b]8;;\x1b\\ https://z.org ",
+            "\x1b]8;id=1;https://x.org\x1b\\one\x1b]8;;\x1b\\",
         );
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
             .advance(&mut term, text.as_bytes());
-        let hovered = term.grid()[GridPoint::new(Line(0), Column(3))].hyperlink();
-        assert_eq!(
-            hovered.as_ref().map(|link| link.uri()),
-            Some("https://x.org")
-        );
+        let point = GridPoint::new(Line(0), Column(3));
+        let hovered = term.grid()[point]
+            .hyperlink()
+            .expect("a link under the pointer");
+        assert_eq!(hovered.uri(), "https://x.org");
+        let hyperlink = hyperlink_range(&term, point, &hovered);
         let mut regex = RegexSearch::new(URL_PATTERN).expect("URL pattern is valid");
         let regex_link = visible_urls(&term, &mut regex).pop().map(|link| link.range);
-        let underlined = |hovered_link, hovered_hyperlink| {
-            let frame = build_frame(&term, hovered_link, hovered_hyperlink, &plain_options());
+        let underlined = |hovered_link| {
+            let frame = build_frame(&term, hovered_link, &plain_options());
             let chunk = frame.chunks.first().expect("text on the first row");
             let mut start = 0;
             let mut underlined = String::new();
@@ -500,9 +500,9 @@ mod tests {
             }
             underlined
         };
-        assert_eq!(underlined(None, None), "");
-        assert_eq!(underlined(None, hovered.as_ref()), "one");
-        assert_eq!(underlined(regex_link.as_ref(), None), "https://z.org");
+        assert_eq!(underlined(None), "");
+        assert_eq!(underlined(Some(&hyperlink)), "one");
+        assert_eq!(underlined(regex_link.as_ref()), "https://z.org");
     }
 
     #[test]
@@ -514,7 +514,7 @@ mod tests {
         );
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
             .advance(&mut term, b"\x1b[4;58;2;255;0;0mred\x1b[59mtext\x1b[0m");
-        let frame = build_frame(&term, None, None, &plain_options());
+        let frame = build_frame(&term, None, &plain_options());
         let runs = &frame.chunks.first().expect("text on the first row").runs;
         let colors: Vec<_> = runs
             .iter()

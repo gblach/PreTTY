@@ -76,8 +76,10 @@ impl Render for TerminalView {
         if let Some(pointer) = self.pointer {
             self.hover = self.hover_at(pointer, cx);
         }
-        let hovered_link = self.hover.link.as_ref().map(|link| link.range.clone());
-        let hovered_hyperlink = self.hover.hyperlink.clone();
+        let hovered_link = match &self.hover.link {
+            Some(link) => Some(link.range.clone()),
+            None => self.hover.hyperlink_range.clone(),
+        };
         // OSC 8 text may differ from where the link really goes, so show the real target.
         let uri = match (&self.hover.hyperlink, &self.hover.link) {
             (Some(hyperlink), _) => Some(hyperlink.uri().to_owned()),
@@ -111,7 +113,7 @@ impl Render for TerminalView {
                 bar.left_1()
             }
         });
-        let cursor = if hovered_link.is_some() || hovered_hyperlink.is_some() {
+        let cursor = if hovered_link.is_some() {
             CursorStyle::PointingHand
         } else {
             CursorStyle::IBeam
@@ -162,12 +164,7 @@ impl Render for TerminalView {
                     },
                     move |bounds, grid, window, cx| {
                         let term = term.lock();
-                        let frame = build_frame(
-                            &term,
-                            hovered_link.as_ref(),
-                            hovered_hyperlink.as_ref(),
-                            &options,
-                        );
+                        let frame = build_frame(&term, hovered_link.as_ref(), &options);
                         let thumb = scrollbar_thumb(
                             bounds,
                             term.grid().display_offset(),

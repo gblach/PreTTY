@@ -7,7 +7,7 @@ use alacritty_terminal::term::{TermMode, viewport_to_point};
 use gpui_kit::*;
 
 use super::keys::key_to_bytes;
-use super::links::{Hover, Target, hyperlink_text, misleading};
+use super::links::{Hover, Target, hyperlink_range, hyperlink_text, misleading};
 use super::{
     Copy, Paste, PastePrimary, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
     ScrollToBottom, ScrollToTop, TerminalView,
@@ -60,6 +60,7 @@ impl TerminalView {
             let misleading = misleading(&hyperlink_text(&term, point, &hyperlink), hyperlink.uri());
             return Hover {
                 link: None,
+                hyperlink_range: Some(hyperlink_range(&term, point, &hyperlink)),
                 hyperlink: Some(hyperlink),
                 misleading,
             };
