@@ -79,6 +79,8 @@ pub struct TerminalView {
     notifier: Notifier,
     focus_handle: FocusHandle,
     title: SharedString,
+    /// What a program's title reset goes back to: `-T` for the first tab, otherwise "Terminal".
+    default_title: SharedString,
     bounds: Bounds<Pixels>,
     cell: Size<Pixels>,
     columns: usize,
@@ -131,7 +133,12 @@ impl Drop for TerminalView {
 }
 
 impl TerminalView {
-    pub fn new(shell: Shell, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        shell: Shell,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let Shell {
             term,
             notifier,
@@ -163,11 +170,13 @@ impl TerminalView {
             cx.notify();
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
+        let default_title = SharedString::from(title.unwrap_or_else(|| DEFAULT_TITLE.into()));
         Self {
             term,
             notifier,
             focus_handle,
-            title: DEFAULT_TITLE.into(),
+            title: default_title.clone(),
+            default_title,
             bounds: Bounds::default(),
             cell: size(px(8.), px(16.)),
             columns: 0,
@@ -353,7 +362,7 @@ impl TerminalView {
                 cx.emit(TerminalEvent::TitleChanged);
             }
             TermEvent::ResetTitle => {
-                self.title = DEFAULT_TITLE.into();
+                self.title = self.default_title.clone();
                 cx.emit(TerminalEvent::TitleChanged);
             }
             TermEvent::ClipboardStore(ClipboardType::Clipboard, text) => {

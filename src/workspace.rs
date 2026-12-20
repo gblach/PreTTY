@@ -224,7 +224,13 @@ impl Workspace {
             _bounds: bounds,
             _appearance: appearance,
         };
-        this.open_tab(launch.working_directory, launch.command, window, cx);
+        this.open_tab(
+            launch.working_directory,
+            launch.command,
+            launch.title,
+            window,
+            cx,
+        );
         this
     }
 
@@ -374,13 +380,14 @@ impl Workspace {
         &mut self,
         working_directory: Option<PathBuf>,
         command: Vec<String>,
+        title: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let name = command.first().cloned().unwrap_or_else(|| "shell".into());
         let config = cx.global::<Settings>().term_config();
         let view = match Shell::spawn(config, working_directory, command) {
-            Ok(shell) => cx.new(|cx| TerminalView::new(shell, window, cx)),
+            Ok(shell) => cx.new(|cx| TerminalView::new(shell, title, window, cx)),
             Err(err) => {
                 eprintln!("failed to start {name}: {err}");
                 let message = format!("{name}: {err}");
@@ -417,7 +424,7 @@ impl Workspace {
             .tabs
             .get(self.active)
             .and_then(|tab| tab.view.read(cx).working_directory());
-        self.open_tab(working_directory, Vec::new(), window, cx);
+        self.open_tab(working_directory, Vec::new(), None, window, cx);
     }
 
     fn cycle(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {

@@ -10,3 +10,6 @@ Categories=System;TerminalEmulator;
 Keywords=terminal;shell;prompt;command;commandline;
 StartupNotify=true
 StartupWMClass=pretty
+X-TerminalArgExec=-e
+X-TerminalArgTitle=-T
+X-TerminalArgDir=--working-directory=

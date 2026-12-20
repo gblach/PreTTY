@@ -25,6 +25,24 @@ const DEB_DEPENDS: [&str; 7] = [
     "libxkbcommon0",
 ];
 
+// Debian policy 11.8.3: a terminal that supports `-e` and `-T` registers as x-terminal-emulator
+// with priority 20.
+const POSTINST: &str = "\
+#!/bin/sh
+set -e
+if [ \"$1\" = configure ]; then
+    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator \\
+        /usr/bin/pretty 20
+fi
+";
+const PRERM: &str = "\
+#!/bin/sh
+set -e
+if [ \"$1\" = remove ] || [ \"$1\" = deconfigure ]; then
+    update-alternatives --remove x-terminal-emulator /usr/bin/pretty
+fi
+";
+
 /// Machine-readable `copyright` file. Debian ships the GPL text in /usr/share/common-licenses,
 /// so the file points there instead of repeating it.
 fn copyright(package: &Package) -> Result<String> {
@@ -81,6 +99,7 @@ pub fn build(root: &Path, package: &Package) -> Result<()> {
              Maintainer: {}\n\
              Installed-Size: {installed_kib}\n\
              Depends: libc6 (>= {glibc}), {}\n\
+             Provides: x-terminal-emulator\n\
              Section: x11\n\
              Priority: optional\n\
              Description: {}\n",
@@ -89,7 +108,11 @@ pub fn build(root: &Path, package: &Package) -> Result<()> {
             package.description,
         );
         let control = tar_gz(
-            &[("control".into(), control.into_bytes(), 0o644)],
+            &[
+                ("control".into(), control.into_bytes(), 0o644),
+                ("postinst".into(), POSTINST.into(), 0o755),
+                ("prerm".into(), PRERM.into(), 0o755),
+            ],
             false,
             mtime,
         )?;

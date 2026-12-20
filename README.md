@@ -121,6 +121,7 @@ name and icon.
 | Option                      | Action                                                              |
 | --------------------------- | ------------------------------------------------------------------- |
 | `--working-directory DIR`   | Start the first tab in `DIR`                                        |
+| `-T TITLE`                  | Title the first tab `TITLE` until a program sets its own            |
 | `-e COMMAND [ARGS...]`      | Run `COMMAND` in the first tab instead of the shell; must be last   |
 | `-h`, `--help`              | Show the options                                                    |
 | `--version`                 | Show the version                                                    |

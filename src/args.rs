@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use lexopt::prelude::*;
 
 pub const HELP: &str = "\
-Usage: pretty [--working-directory DIR] [-e COMMAND [ARGS...]]
+Usage: pretty [--working-directory DIR] [-T TITLE] [-e COMMAND [ARGS...]]
 
 Options:
       --working-directory DIR  Start the first tab in DIR
+  -T TITLE                     Title the first tab TITLE until a program sets its own
   -e COMMAND [ARGS...]         Run COMMAND in the first tab instead of the shell;
                                everything after -e belongs to the command
   -h, --help                   Show this help
@@ -16,6 +17,7 @@ Options:
 pub struct Launch {
     /// Empty runs the user's shell.
     pub command: Vec<String>,
+    pub title: Option<String>,
     pub working_directory: Option<PathBuf>,
 }
 
@@ -40,6 +42,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Action, lexopt::Error> {
                     return Err("-e needs a command".into());
                 }
             }
+            Short('T') => launch.title = Some(parser.value()?.string()?),
             Long("working-directory") => launch.working_directory = Some(parser.value()?.into()),
             Short('h') | Long("help") => return Ok(Action::Help),
             Long("version") => return Ok(Action::Version),
@@ -62,6 +65,8 @@ mod tests {
         assert_eq!(
             run(&[
                 "--working-directory=/tmp",
+                "-T",
+                "Monitor",
                 "-e",
                 "htop",
                 "-d",
@@ -70,6 +75,7 @@ mod tests {
             ]),
             Ok(Action::Run(Launch {
                 command: vec!["htop".into(), "-d".into(), "10".into(), "--help".into()],
+                title: Some("Monitor".into()),
                 working_directory: Some("/tmp".into()),
             }))
         );
@@ -77,6 +83,7 @@ mod tests {
             run(&["--working-directory", "a b"]),
             Ok(Action::Run(Launch {
                 command: Vec::new(),
+                title: None,
                 working_directory: Some("a b".into()),
             }))
         );
@@ -89,6 +96,7 @@ mod tests {
         assert_eq!(run(&["--version"]), Ok(Action::Version));
         assert_eq!(run(&["-e"]), Err("-e needs a command".into()));
         assert!(run(&["--working-directory"]).is_err());
+        assert!(run(&["-T"]).is_err());
         assert!(run(&["--bogus"]).is_err());
         assert!(run(&["extra"]).is_err());
     }
