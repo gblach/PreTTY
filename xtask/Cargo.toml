@@ -1,12 +1,12 @@
 [package]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 ar = "0.9"
-bollard = "0.21"
+bollard = "0.22"
 diffy = "0.5"
 flate2 = "1"
 futures-util = "0.3"
