@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.blach.PreTTY</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>PreTTY</name>
+  <summary>Pretty terminal emulator</summary>
+  <developer id="dev.blach">
+    <name>Grzegorz Blach</name>
+  </developer>
+  <description>
+    <p>
+      A pretty terminal emulator for Linux, clean, GPU-rendered and easy on the eyes, that always
+      shows where your shell is: over SSH, as root or inside a container.
+    </p>
+    <ul>
+      <li>The background turns blue in an SSH session, red as root and green inside a
+        container</li>
+      <li>Tabs that can be reordered by dragging and start in the working directory of the
+        active one</li>
+      <li>Optional zebra stripes and a semi-transparent background</li>
+      <li>Links, file paths and OSC 8 hyperlinks open with Ctrl+click</li>
+      <li>Mouse selection, clipboard and primary selection, scrollback and a visual bell</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">pretty.desktop</launchable>
+  <provides>
+    <binary>pretty</binary>
+  </provides>
+  <url type="homepage">https://github.com/gblach/PreTTY</url>
+  <url type="bugtracker">https://github.com/gblach/PreTTY/issues</url>
+  <url type="vcs-browser">https://github.com/gblach/PreTTY</url>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <screenshots>
+    <screenshot type="default">
+      <caption>With zebra stripes</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/zebra-stripes.jxl</image>
+    </screenshot>
+    <screenshot>
+      <caption>Without zebra stripes</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/no-stripes.jxl</image>
+    </screenshot>
+    <screenshot>
+      <caption>During an SSH session the background turns blue</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/ssh-session.jxl</image>
+    </screenshot>
+    <screenshot>
+      <caption>Inside a container the background turns green</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/container-session.jxl</image>
+    </screenshot>
+    <screenshot>
+      <caption>As root the background turns red</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/root-session.jxl</image>
+    </screenshot>
+    <screenshot>
+      <caption>With a semi-transparent background the desktop shows through</caption>
+      <image>https://raw.githubusercontent.com/gblach/PreTTY/main/assets/screenshots/transparent.jxl</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.1" date="2026-11-20"/>
+    <release version="0.1.0" date="2026-11-07"/>
+  </releases>
+</component>

@@ -104,12 +104,13 @@ cargo install --path .   # installs the pretty binary to ~/.cargo/bin
 ```
 
 The desktop entry runs `pretty` by name, so it needs `~/.cargo/bin` on your `PATH`. Install the
-desktop entry and icon for the current user:
+desktop entry, icons and AppStream metainfo for the current user:
 
 ```sh
 install -Dm644 assets/pretty.desktop ~/.local/share/applications/pretty.desktop
 install -Dm644 assets/pretty.png ~/.local/share/icons/hicolor/512x512/apps/pretty.png
 install -Dm644 assets/pretty.svg ~/.local/share/icons/hicolor/scalable/apps/pretty.svg
+install -Dm644 assets/dev.blach.PreTTY.metainfo.xml ~/.local/share/metainfo/dev.blach.PreTTY.metainfo.xml
 ```
 
 The window's app ID is `pretty`, matching `pretty.desktop`, so docks and task bars show PreTTY's
@@ -207,9 +208,9 @@ cargo dist
 ```
 
 `cargo rpm`, `cargo deb` and `cargo pacman` run `cargo dist`, then pack each binary with the
-desktop entry and icons into packages in `target/dist`. They skip `cargo dist` when both binaries
-are newer than the sources, so running all three in a row builds only once. All install the binary
-as `/usr/bin/pretty`:
+desktop entry, icons and AppStream metainfo into packages in `target/dist`. They skip `cargo dist`
+when both binaries are newer than the sources, so running all three in a row builds only once. All
+install the binary as `/usr/bin/pretty`:
 
 | Command        | Output                                                              | For             |
 | -------------- | ------------------------------------------------------------------- | --------------- |

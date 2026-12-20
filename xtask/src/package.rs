@@ -20,7 +20,7 @@ pub const BINARY: &str = "pretty";
 /// Where Fedora and Arch expect the license text.
 pub const LICENSE_PATH: &str = "usr/share/licenses/pretty/LICENSE";
 /// Installed path, source path relative to the project root, permissions.
-const ASSETS: [(&str, &str, u32); 3] = [
+const ASSETS: [(&str, &str, u32); 4] = [
     (
         "usr/share/applications/pretty.desktop",
         "assets/pretty.desktop",
@@ -34,6 +34,11 @@ const ASSETS: [(&str, &str, u32); 3] = [
     (
         "usr/share/icons/hicolor/scalable/apps/pretty.svg",
         "assets/pretty.svg",
+        0o644,
+    ),
+    (
+        "usr/share/metainfo/dev.blach.PreTTY.metainfo.xml",
+        "assets/dev.blach.PreTTY.metainfo.xml",
         0o644,
     ),
 ];
