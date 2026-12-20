@@ -7,7 +7,7 @@ use crate::Result;
 use crate::dist::{DIST_DIR, DIST_TARGETS, dist_binary, dist_if_stale};
 use crate::package::{
     BINARY, LICENSE_PATH, PACKAGE_RELEASE, Package, license_text, min_glibc, package_files,
-    target_arch,
+    target_arch, unix_time,
 };
 
 const RPM_REQUIRES: [&str; 7] = [
@@ -30,7 +30,7 @@ pub fn build(root: &Path, package: &Package) -> Result<()> {
         let mut builder =
             rpm::PackageBuilder::new(name, version, &package.license, arch, &package.description);
         builder
-            .using_config(rpm::BuildConfig::v6())
+            .using_config(rpm::BuildConfig::v6().source_date(u32::try_from(unix_time(root)?)?))
             .release(PACKAGE_RELEASE)
             .description(&package.description)
             .packager(package.maintainer()?)

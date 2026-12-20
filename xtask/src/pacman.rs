@@ -57,7 +57,7 @@ pub fn build(root: &Path, package: &Package) -> Result<()> {
     dist_if_stale(root, package)?;
     let name = BINARY;
     let version = &package.version;
-    let mtime = unix_time()?;
+    let mtime = unix_time(root)?;
     for target in DIST_TARGETS {
         let arch = target_arch(target);
         let glibc = min_glibc(&dist_binary(root, package, target))?;

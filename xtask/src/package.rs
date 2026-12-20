@@ -1,6 +1,7 @@
 //! Contents and metadata shared by the .deb and RPM packages.
 
 use std::collections::BTreeSet;
+use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -123,7 +124,22 @@ pub fn license_text(root: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(root.join("LICENSE"))?)
 }
 
-pub fn unix_time() -> Result<u64> {
+fn last_commit_time(root: &Path) -> Option<u64> {
+    let time = gix::open(root).ok()?.head_commit().ok()?.time().ok()?;
+    u64::try_from(time.seconds).ok()
+}
+
+/// `SOURCE_DATE_EPOCH` when it is set, otherwise the last commit's time, so that the same
+/// sources always give the same package. The clock is left for builds outside a git checkout.
+pub fn unix_time(root: &Path) -> Result<u64> {
+    if let Ok(epoch) = env::var("SOURCE_DATE_EPOCH") {
+        return Ok(epoch
+            .parse()
+            .map_err(|_| format!("SOURCE_DATE_EPOCH is not a Unix time: {epoch}"))?);
+    }
+    if let Some(time) = last_commit_time(root) {
+        return Ok(time);
+    }
     Ok(SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs())
@@ -178,6 +194,13 @@ pub fn append_files<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_commit_time_reads_the_project_checkout() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        assert!(last_commit_time(root).is_some_and(|time| time > 1_600_000_000));
+        assert_eq!(last_commit_time(&env::temp_dir()), None);
+    }
 
     #[test]
     fn parent_dirs_lists_every_ancestor_once() {
