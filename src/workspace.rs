@@ -492,13 +492,31 @@ impl Workspace {
                 index,
                 title: title.clone(),
             };
+            // gpui-kit brightens a hovered tab like the active one, so set the color here.
+            let color = if index == self.active {
+                cx.theme().tab_active_foreground
+            } else {
+                cx.theme().tab_foreground
+            };
             Tab::new()
                 .cursor_pointer()
                 .flex_1()
                 .when(tab.bell, |this| {
-                    this.prefix(div().pl_2().child(gpui_kit::assets::IconName::Bell))
+                    this.prefix(
+                        div()
+                            .pl_2()
+                            .text_color(color)
+                            .child(gpui_kit::assets::IconName::Bell),
+                    )
                 })
-                .label(title)
+                .aria_label(title.clone())
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .text_color(color)
+                        .child(title),
+                )
                 .suffix(close)
                 .on_mouse_up(
                     MouseButton::Middle,

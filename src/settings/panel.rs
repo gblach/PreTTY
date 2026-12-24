@@ -524,8 +524,12 @@ impl SettingsPanel {
 
     fn render_font(&self, cx: &App) -> Div {
         let settings = cx.global::<Settings>();
-        let font_family = div().w(px(220.)).child(Select::new(&self.font_family));
-        let font_size = div().w(px(140.)).child(NumberInput::new(&self.font_size));
+        let font_family = div()
+            .w(px(220.))
+            .child(Select::new(&self.font_family).cursor_pointer());
+        let font_size = div()
+            .w(px(140.))
+            .child(NumberInput::new(&self.font_size).cursor_pointer());
         let bright_bold = Switch::new("bright-bold")
             .cursor_pointer()
             .checked(settings.font.bright_bold)
@@ -595,7 +599,7 @@ impl SettingsPanel {
             .child(
                 div()
                     .w(px(120.))
-                    .child(NumberInput::new(&self.window_columns)),
+                    .child(NumberInput::new(&self.window_columns).cursor_pointer()),
             )
             .child(
                 div()
@@ -603,7 +607,11 @@ impl SettingsPanel {
                     .text_color(cx.theme().muted_foreground)
                     .child("×"),
             )
-            .child(div().w(px(120.)).child(NumberInput::new(&self.window_rows)));
+            .child(
+                div()
+                    .w(px(120.))
+                    .child(NumberInput::new(&self.window_rows).cursor_pointer()),
+            );
         let titlebar = Switch::new("titlebar")
             .cursor_pointer()
             .checked(settings.window.titlebar)

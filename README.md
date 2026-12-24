@@ -173,7 +173,8 @@ to `~/.config/pretty.toml`. Its Keyboard shortcuts section lists all of them.
 
 | Patch                              | Change                                                                                         |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `patches/gpui-component.diff`      | Clickable controls (buttons, number steppers, select and its items) show the pointer cursor    |
+| `patches/gpui-component.diff`      | Buttons and select items show the pointer cursor, also those gpui-kit creates itself           |
+| `patches/gpui-component.diff`      | The list of a select has square corners                                                        |
 | `patches/gpui_renderer_wgpu.diff`  | Rendering starts only Vulkan; starting OpenGL too loaded Mesa's GL driver (about 19 MB of RSS) |
 | `patches/gpui_renderer_wgpu.diff`  | Bold text works with variable fonts, which keep every weight in one face                       |
 

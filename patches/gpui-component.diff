@@ -1,92 +1,34 @@
 diff -ru a/src/button/button.rs b/src/button/button.rs
 --- a/src/button/button.rs
 +++ b/src/button/button.rs
-@@ -681,10 +681,9 @@
-             .items_center()
+@@ -730,7 +730,7 @@
              .justify_center()
              .cursor_default()
--            .when(
--                interactive && (self.variant.is_link() || self.variant.is_text()),
--                |this| this.cursor_pointer(),
--            )
-+            // Every clickable button shows the pointer cursor,
-+            // not only link and text buttons.
-+            .when(interactive, |this| this.cursor_pointer())
              .when(
-                 !disabled && cx.theme().shadow && normal_style.shadow,
-                 |this| this.shadow_xs(),
-diff -ru a/src/input/number_input.rs b/src/input/number_input.rs
---- a/src/input/number_input.rs
-+++ b/src/input/number_input.rs
-@@ -153,6 +153,8 @@
-             cx.theme().radius
-         };
-         let base_state = self.state.clone();
-+        // The steppers are clickable, so show the pointer.
-+        let stepper_pointer = !self.disabled;
-         let content = BaseNumberInput::new(&base_state)
-             .disabled(self.disabled)
-             .stepper(self.stepper)
-@@ -180,6 +182,7 @@
-                         // Only the outer corners are rounded, to follow the frame.
-                         .rounded_tl(button_radius)
-                         .rounded_bl(button_radius)
-+                        .when(stepper_pointer, |this| this.cursor_pointer())
-                         .child(Icon::new(IconName::Minus).with_size(button_size))
-                 })
-             })
-@@ -212,6 +215,7 @@
-                         })
-                         .rounded_tr(button_radius)
-                         .rounded_br(button_radius)
-+                        .when(stepper_pointer, |this| this.cursor_pointer())
-                         .child(Icon::new(IconName::Plus).with_size(button_size))
-                 })
-             });
+-                interactive && (self.variant.is_link() || self.variant.is_text()),
++                interactive,
+                 |this| this.cursor_pointer(),
+             )
+             .when(
 diff -ru a/src/searchable_list/item.rs b/src/searchable_list/item.rs
 --- a/src/searchable_list/item.rs
 +++ b/src/searchable_list/item.rs
-@@ -116,6 +116,8 @@
-                             .text_color(cx.theme().accent_foreground)
-                     })
-                 })
-+                // Enabled items are clickable, so show the pointer.
-+                .cursor_pointer()
-             })
-             .when(self.selected, |this| {
-                 this.bg(cx.theme().tokens.accent)
+@@ -111,6 +111,7 @@
+             .input_text_size(self.size)
+             .list_size(self.size)
+             .refine_style(&self.style)
++            .cursor_pointer()
+             .when(!self.disabled, |this| {
+                 this.when(!self.selected, |this| {
+                     this.hover(|this| {
 diff -ru a/src/select.rs b/src/select.rs
 --- a/src/select.rs
 +++ b/src/select.rs
-@@ -603,6 +603,8 @@
-                         .when(allow_open, |this| {
-                             this.on_click(cx.listener(Self::toggle_menu))
-                         })
-+                        // The trigger is clickable, so show the pointer.
-+                        .when(!self.state.disabled, |this| this.cursor_pointer())
-                         .child(
-                             h_flex()
-                                 .flex_row_dir(cx)
-@@ -661,6 +663,8 @@
+@@ -643,6 +643,7 @@
                                      Length::Definite(w) => this.w(w),
                                  })
                                  .popover_style(cx)
-+                                // Panels stay square.
 +                                .rounded_none()
                                  .child(
                                      List::new(&self.state.list)
                                          .when_some(
-diff -ru a/src/tab/tab.rs b/src/tab/tab.rs
---- a/src/tab/tab.rs
-+++ b/src/tab/tab.rs
-@@ -218,8 +218,9 @@
- 
-     fn hovered(&self, selected: bool, cx: &App) -> TabStyle {
-         match self {
-+            // Only the selected tab uses the active foreground; hover keeps the normal one.
-             TabVariant::Tab => TabStyle {
--                fg: cx.theme().tab_active_foreground,
-+                fg: cx.theme().tab_foreground,
-                 bg: cx.theme().transparent.into(),
-                 borders: Edges {
-                     left: px(1.),
